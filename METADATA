@@ -15,8 +15,7 @@ third_party {
   identifier {
     type: "Git"
     value: "https://gitlab.freedesktop.org/emersion/libdisplay-info.git"
-    version: "47a5590e9c4eb35d67651b8c05a55f1a48259329"
-    closest_version: "0.3.0"
+    version: "baa0e5219c457d1ce59848ea2999188f85b56ac9"
     primary_source: true
   }
 }

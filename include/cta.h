@@ -81,6 +81,16 @@
  */
 #define EDID_CTA_MAX_HDMI_AUDIO_BLOCK_ENTRIES 15
 
+/**
+ * Context for CTA parsing functions.
+ */
+struct di_cta {
+	int revision;
+	const struct di_edid_cta_flags *flags; /* may be NULL for non-EDID blocks */
+
+	struct di_logger *logger;
+};
+
 struct di_edid_cta {
 	int revision;
 	struct di_edid_cta_flags flags;
@@ -92,8 +102,6 @@ struct di_edid_cta {
 	/* NULL-terminated */
 	struct di_edid_detailed_timing_def_priv *detailed_timing_defs[EDID_CTA_MAX_DETAILED_TIMING_DEFS + 1];
 	size_t detailed_timing_defs_len;
-
-	struct di_logger *logger;
 };
 
 struct di_cta_hdr_static_metadata_block_priv {
@@ -193,7 +201,7 @@ struct di_cta_type_vii_timing_priv {
 struct di_cta_vendor_hdmi_block_priv {
 	struct di_cta_vendor_hdmi_block base;
 	/* HDMI VIC's. */
-	uint8_t *vics;
+	struct di_hdmi_vic *vics;
 };
 
 struct di_cta_dolby_video_block_priv {
@@ -262,17 +270,18 @@ struct di_cta_data_block {
 	struct di_cta_vendor_hdmi_forum_block_priv vendor_hdmi_forum;
 };
 
-extern const struct di_cta_video_format _di_cta_video_formats[];
-extern const size_t _di_cta_video_formats_len;
-
-extern const struct di_cta_hdmi_video_format _di_cta_hdmi_video_formats[];
-extern const size_t _di_cta_hdmi_video_formats_len;
-
 bool
 _di_edid_cta_parse(struct di_edid_cta *cta, const uint8_t *data, size_t size,
 		   struct di_logger *logger);
 
 void
 _di_edid_cta_finish(struct di_edid_cta *cta);
+
+bool
+_di_cta_data_block_parse(struct di_cta *cta, uint8_t raw_tag, const uint8_t *data, size_t size,
+			 struct di_cta_data_block **data_block_out);
+
+void
+_di_cta_data_block_destroy(struct di_cta_data_block *data_block);
 
 #endif

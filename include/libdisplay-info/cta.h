@@ -13,81 +13,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/**
- * CTA video format picture aspect ratio.
- */
-enum di_cta_video_format_picture_aspect_ratio {
-	DI_CTA_VIDEO_FORMAT_PICTURE_ASPECT_RATIO_4_3, /* 4:3 */
-	DI_CTA_VIDEO_FORMAT_PICTURE_ASPECT_RATIO_16_9, /* 16:9 */
-	DI_CTA_VIDEO_FORMAT_PICTURE_ASPECT_RATIO_64_27, /* 64:27 */
-	DI_CTA_VIDEO_FORMAT_PICTURE_ASPECT_RATIO_256_135, /* 256:135 */
-};
-
-/**
- * CTA video format sync pulse polarity.
- */
-enum di_cta_video_format_sync_polarity {
-	DI_CTA_VIDEO_FORMAT_SYNC_NEGATIVE, /* Negative */
-	DI_CTA_VIDEO_FORMAT_SYNC_POSITIVE, /* Positive */
-};
-
-/**
- * A CTA-861 video format, defined in section 4.
- */
-struct di_cta_video_format {
-	/* Video Identification Code (VIC) */
-	uint8_t vic;
-	/* Horizontal/vertical active pixels/lines */
-	int32_t h_active, v_active;
-	/* Horizontal/vertical front porch */
-	int32_t h_front, v_front;
-	/* Horizontal/vertical sync pulse */
-	int32_t h_sync, v_sync;
-	/* Horizontal/vertical back porch */
-	int32_t h_back, v_back;
-	/* Horizontal/vertical sync pulse polarity */
-	enum di_cta_video_format_sync_polarity h_sync_polarity, v_sync_polarity;
-	/* Pixel clock in Hz */
-	int64_t pixel_clock_hz;
-	/* Whether this timing is interlaced */
-	bool interlaced;
-	/* Picture aspect ratio */
-	enum di_cta_video_format_picture_aspect_ratio picture_aspect_ratio;
-};
-
-/**
- * Get a CTA-861 video format from a VIC.
- *
- * Returns NULL if the VIC is unknown.
- */
-const struct di_cta_video_format *
-di_cta_video_format_from_vic(uint8_t vic);
-
-/**
- * A HDMI video format, not to be confused with a CTA-861 video format.
- */
-struct di_cta_hdmi_video_format {
-	/* Video Identification Code (VIC) */
-	uint8_t vic;
-	/* Horizontal/vertical active pixels/lines */
-	int32_t h_active, v_active;
-	/* Horizontal/vertical front porch */
-	int32_t h_front, v_front;
-	/* Horizontal/vertical sync pulse */
-	int32_t h_sync, v_sync;
-	/* Horizontal/vertical back porch */
-	int32_t h_back, v_back;
-	/* Pixel clock in Hz */
-	int64_t pixel_clock_hz;
-};
-
-/**
- * Get a HDMI video format from a HDMI VIC.
- *
- * Returns NULL if the HDMI VIC is unknown.
- */
-const struct di_cta_hdmi_video_format *
-di_cta_hdmi_video_format_from_hdmi_vic(uint8_t hdmi_vic);
+#include <libdisplay-info/hdmi-vic.h>
+#include <libdisplay-info/cta-vic.h>
 
 /**
  * EDID CTA-861 extension block.
@@ -847,8 +774,8 @@ di_cta_data_block_get_hdr_dynamic_metadata(const struct di_cta_data_block *block
  * A Short Video Descriptor (SVD).
  */
 struct di_cta_svd {
-	/* Video Identification Code (VIC) */
-	uint8_t vic;
+	/* CTA Video Identification Code (VIC) */
+	struct di_cta_vic vic;
 	/* Original index of the VIC in this block's array. Some maps refer to
 	 * this value, such as the YCbCr 4:2:0 Capability Map. */
 	uint8_t original_index;
@@ -1390,7 +1317,7 @@ struct di_cta_vendor_hdmi_block {
 	int interlaced_audio_latency;
 	/* HDMI VIC's. List may be empty. */
 	size_t vics_len;
-	const uint8_t *vics;
+	struct di_hdmi_vic *vics;
 };
 
 /**
@@ -1581,7 +1508,7 @@ const struct di_cta_hdmi_forum_sink_cap *
 di_cta_data_block_get_hdmi_sink_cap(const struct di_cta_data_block *block);
 
 enum di_cta_svr_type {
-	/* reference contains a VIC */
+	/* reference contains a CTA VIC */
 	DI_CTA_SVR_TYPE_VIC,
 	/* reference contains an index into DTDs */
 	DI_CTA_SVR_TYPE_DTD_INDEX,
@@ -1599,8 +1526,8 @@ enum di_cta_svr_type {
  */
 struct di_cta_svr {
 	enum di_cta_svr_type type;
-	/* A VIC if type is DI_CTA_SVR_TYPE_VIC */
-	uint8_t vic;
+	/* A CTA VIC if type is DI_CTA_SVR_TYPE_VIC */
+	struct di_cta_vic vic;
 	/* The index into DTDs in order of appearance if type is
 	 * DI_CTA_SVR_TYPE_DTD_INDEX */
 	uint8_t dtd_index;
