@@ -64,6 +64,32 @@ const struct di_cta_video_format *
 di_cta_video_format_from_vic(uint8_t vic);
 
 /**
+ * A HDMI video format, not to be confused with a CTA-861 video format.
+ */
+struct di_cta_hdmi_video_format {
+	/* Video Identification Code (VIC) */
+	uint8_t vic;
+	/* Horizontal/vertical active pixels/lines */
+	int32_t h_active, v_active;
+	/* Horizontal/vertical front porch */
+	int32_t h_front, v_front;
+	/* Horizontal/vertical sync pulse */
+	int32_t h_sync, v_sync;
+	/* Horizontal/vertical back porch */
+	int32_t h_back, v_back;
+	/* Pixel clock in Hz */
+	int64_t pixel_clock_hz;
+};
+
+/**
+ * Get a HDMI video format from a HDMI VIC.
+ *
+ * Returns NULL if the HDMI VIC is unknown.
+ */
+const struct di_cta_hdmi_video_format *
+di_cta_hdmi_video_format_from_hdmi_vic(uint8_t hdmi_vic);
+
+/**
  * EDID CTA-861 extension block.
  */
 struct di_edid_cta;
@@ -98,6 +124,14 @@ struct di_edid_cta_flags {
  */
 const struct di_edid_cta_flags *
 di_edid_cta_get_flags(const struct di_edid_cta *cta);
+
+/**
+ * Get a list of EDID detailed timing definitions.
+ *
+ * The returned array is NULL-terminated.
+ */
+const struct di_edid_detailed_timing_def *const *
+di_edid_cta_get_detailed_timing_defs(const struct di_edid_cta *cta);
 
 /**
  * CTA data block, defined in section 7.4.
@@ -165,6 +199,15 @@ enum di_cta_data_block_tag {
 	DI_CTA_DATA_BLOCK_HDMI_EDID_EXT_OVERRIDE,
 	/* HDMI Forum Sink Capability Data Block */
 	DI_CTA_DATA_BLOCK_HDMI_SINK_CAP,
+
+	/* HDMI Vendor-Specific Data Block */
+	DI_CTA_DATA_BLOCK_VENDOR_HDMI,
+	/* Dolby Video Vendor-Specific Data Block */
+	DI_CTA_DATA_BLOCK_DOLBY_VIDEO,
+	/* HDR10+ Video Vendor-Specific Data Block */
+	DI_CTA_DATA_BLOCK_HDR10PLUS,
+	/* HDMI Forum Vendor-Specific Data Block */
+	DI_CTA_DATA_BLOCK_VENDOR_HDMI_FORUM,
 };
 
 /**
@@ -343,15 +386,22 @@ struct di_cta_sad {
 	const struct di_cta_sad_wma_pro *wma_pro;
 };
 
+
 /**
- * Get an array of short audio descriptors from a CTA data block.
+ * Audio Data Block, defined in section 7.5.2.
+ */
+struct di_cta_audio_block {
+	/* Short audio descriptors. The array is NULL-terminated. */
+	const struct di_cta_sad *const *sads;
+};
+
+/**
+ * Get the audio from a CTA data block.
  *
  * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_AUDIO.
- *
- * The returned array is NULL-terminated.
  */
-const struct di_cta_sad *const *
-di_cta_data_block_get_sads(const struct di_cta_data_block *data_block);
+const struct di_cta_audio_block *
+di_cta_data_block_get_audio(const struct di_cta_data_block *data_block);
 
 /**
  * Indicates which speakers are present. See figure 6 for the meaning of the
@@ -438,61 +488,61 @@ di_cta_data_block_get_video_cap(const struct di_cta_data_block *block);
  *
  * Note, the enum values don't match the specification.
  */
-enum di_cta_vesa_dddb_interface_type {
-	DI_CTA_VESA_DDDB_INTERFACE_VGA, /* 15HD/VGA */
-	DI_CTA_VESA_DDDB_INTERFACE_NAVI_V, /* VESA NAVI-V */
-	DI_CTA_VESA_DDDB_INTERFACE_NAVI_D, /* VESA NAVI-D */
-	DI_CTA_VESA_DDDB_INTERFACE_LVDS, /* LVDS */
-	DI_CTA_VESA_DDDB_INTERFACE_RSDS, /* RSDS */
-	DI_CTA_VESA_DDDB_INTERFACE_DVI_D, /* DVI-D */
-	DI_CTA_VESA_DDDB_INTERFACE_DVI_I_ANALOG, /* DVI-I analog */
-	DI_CTA_VESA_DDDB_INTERFACE_DVI_I_DIGITAL, /* DVI-I digital */
-	DI_CTA_VESA_DDDB_INTERFACE_HDMI_A, /* HDMI-A */
-	DI_CTA_VESA_DDDB_INTERFACE_HDMI_B, /* HDMI-B */
-	DI_CTA_VESA_DDDB_INTERFACE_MDDI, /* MDDI */
-	DI_CTA_VESA_DDDB_INTERFACE_DISPLAYPORT, /* DisplayPort */
-	DI_CTA_VESA_DDDB_INTERFACE_IEEE_1394, /* IEEE-1394 */
-	DI_CTA_VESA_DDDB_INTERFACE_M1_ANALOG, /* M1 analog */
-	DI_CTA_VESA_DDDB_INTERFACE_M1_DIGITAL, /* M1 digital */
+enum di_cta_vesa_display_device_interface_type {
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_VGA, /* 15HD/VGA */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_V, /* VESA NAVI-V */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_D, /* VESA NAVI-D */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_LVDS, /* LVDS */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_RSDS, /* RSDS */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_D, /* DVI-D */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_ANALOG, /* DVI-I analog */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_DIGITAL, /* DVI-I digital */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_A, /* HDMI-A */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_B, /* HDMI-B */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_MDDI, /* MDDI */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DISPLAYPORT, /* DisplayPort */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_IEEE_1394, /* IEEE-1394 */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_ANALOG, /* M1 analog */
+	DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_DIGITAL, /* M1 digital */
 };
 
-enum di_cta_vesa_dddb_content_protection {
-	DI_CTA_VESA_DDDB_CONTENT_PROTECTION_NONE = 0x00, /* None */
-	DI_CTA_VESA_DDDB_CONTENT_PROTECTION_HDCP = 0x01, /* HDCP */
-	DI_CTA_VESA_DDDB_CONTENT_PROTECTION_DTCP = 0x02, /* DTCP */
-	DI_CTA_VESA_DDDB_CONTENT_PROTECTION_DPCP = 0x03, /* DPCP */
+enum di_cta_vesa_display_device_content_protection {
+	DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_NONE = 0x00, /* None */
+	DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_HDCP = 0x01, /* HDCP */
+	DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_DTCP = 0x02, /* DTCP */
+	DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_DPCP = 0x03, /* DPCP */
 };
 
-enum di_cta_vesa_dddb_default_orientation {
-	DI_CTA_VESA_DDDB_DEFAULT_ORIENTATION_LANDSCAPE = 0, /* Landscape */
-	DI_CTA_VESA_DDDB_DEFAULT_ORIENTATION_PORTAIT = 1, /* Portrait */
-	DI_CTA_VESA_DDDB_DEFAULT_ORIENTATION_UNFIXED = 2, /* Not fixed, may be rotated by the user */
-	DI_CTA_VESA_DDDB_DEFAULT_ORIENTATION_UNDEFINED = 3, /* Undefined */
+enum di_cta_vesa_display_device_default_orientation {
+	DI_CTA_VESA_DISPLAY_DEVICE_DEFAULT_ORIENTATION_LANDSCAPE = 0, /* Landscape */
+	DI_CTA_VESA_DISPLAY_DEVICE_DEFAULT_ORIENTATION_PORTAIT = 1, /* Portrait */
+	DI_CTA_VESA_DISPLAY_DEVICE_DEFAULT_ORIENTATION_UNFIXED = 2, /* Not fixed, may be rotated by the user */
+	DI_CTA_VESA_DISPLAY_DEVICE_DEFAULT_ORIENTATION_UNDEFINED = 3, /* Undefined */
 };
 
-enum di_cta_vesa_dddb_rotation_cap {
-	DI_CTA_VESA_DDDB_ROTATION_CAP_NONE = 0, /* No rotation capability */
-	DI_CTA_VESA_DDDB_ROTATION_CAP_90DEG_CLOCKWISE = 1, /* 90 degrees clockwise */
-	DI_CTA_VESA_DDDB_ROTATION_CAP_90DEG_COUNTERCLOCKWISE = 2, /* 90 degrees counterclockwise */
-	DI_CTA_VESA_DDDB_ROTATION_CAP_90DEG_EITHER = 3, /* 90 degrees in either direction */
+enum di_cta_vesa_display_device_rotation_cap {
+	DI_CTA_VESA_DISPLAY_DEVICE_ROTATION_CAP_NONE = 0, /* No rotation capability */
+	DI_CTA_VESA_DISPLAY_DEVICE_ROTATION_CAP_90DEG_CLOCKWISE = 1, /* 90 degrees clockwise */
+	DI_CTA_VESA_DISPLAY_DEVICE_ROTATION_CAP_90DEG_COUNTERCLOCKWISE = 2, /* 90 degrees counterclockwise */
+	DI_CTA_VESA_DISPLAY_DEVICE_ROTATION_CAP_90DEG_EITHER = 3, /* 90 degrees in either direction */
 };
 
-enum di_cta_vesa_dddb_zero_pixel_location {
-	DI_CTA_VESA_DDDB_ZERO_PIXEL_UPPER_LEFT = 0, /* Upper left corner */
-	DI_CTA_VESA_DDDB_ZERO_PIXEL_UPPER_RIGHT = 1, /* Upper right corner */
-	DI_CTA_VESA_DDDB_ZERO_PIXEL_LOWER_LEFT = 2, /* Lower left corner */
-	DI_CTA_VESA_DDDB_ZERO_PIXEL_LOWER_RIGHT = 3, /* Lower right corner */
+enum di_cta_vesa_display_device_zero_pixel_location {
+	DI_CTA_VESA_DISPLAY_DEVICE_ZERO_PIXEL_UPPER_LEFT = 0, /* Upper left corner */
+	DI_CTA_VESA_DISPLAY_DEVICE_ZERO_PIXEL_UPPER_RIGHT = 1, /* Upper right corner */
+	DI_CTA_VESA_DISPLAY_DEVICE_ZERO_PIXEL_LOWER_LEFT = 2, /* Lower left corner */
+	DI_CTA_VESA_DISPLAY_DEVICE_ZERO_PIXEL_LOWER_RIGHT = 3, /* Lower right corner */
 };
 
-enum di_cta_vesa_dddb_scan_direction {
+enum di_cta_vesa_display_device_scan_direction {
 	/* Undefined */
-	DI_CTA_VESA_DDDB_SCAN_DIRECTION_UNDEFINED = 0,
+	DI_CTA_VESA_DISPLAY_DEVICE_SCAN_DIRECTION_UNDEFINED = 0,
 	/* Fast (line) scan is along the long axis, slow (frame or field) scan
 	 * is along the short axis */
-	DI_CTA_VESA_DDDB_SCAN_DIRECTION_FAST_LONG_SLOW_SHORT = 1,
+	DI_CTA_VESA_DISPLAY_DEVICE_SCAN_DIRECTION_FAST_LONG_SLOW_SHORT = 1,
 	/* Fast (line) scan is along the short axis, slow (frame or field) scan
 	 * is along the long axis */
-	DI_CTA_VESA_DDDB_SCAN_DIRECTION_FAST_SHORT_SLOW_LONG = 2,
+	DI_CTA_VESA_DISPLAY_DEVICE_SCAN_DIRECTION_FAST_SHORT_SLOW_LONG = 2,
 };
 
 /**
@@ -501,91 +551,91 @@ enum di_cta_vesa_dddb_scan_direction {
  * For layouts with more than 3 subpixels, the color coordinates of the
  * additional subpixels are defined in the additional primary chromaticities.
  */
-enum di_cta_vesa_dddb_subpixel_layout {
+enum di_cta_vesa_display_device_subpixel_layout {
 	/* Undefined */
-	DI_CTA_VESA_DDDB_SUBPIXEL_UNDEFINED = 0x00,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_UNDEFINED = 0x00,
 	/* Red, green, blue vertical stripes */
-	DI_CTA_VESA_DDDB_SUBPIXEL_RGB_VERT = 0x01,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_VERT = 0x01,
 	/* Red, green, blue horizontal stripes */
-	DI_CTA_VESA_DDDB_SUBPIXEL_RGB_HORIZ = 0x02,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_HORIZ = 0x02,
 	/* Vertical stripes with the primary ordering given by the order of the
 	 * chromaticity information in the base EDID */
-	DI_CTA_VESA_DDDB_SUBPIXEL_EDID_CHROM_VERT = 0x03,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_EDID_CHROM_VERT = 0x03,
 	/* Horizontal stripes with the primary ordering given by the order of
 	 * the chromaticity information in the base EDID */
-	DI_CTA_VESA_DDDB_SUBPIXEL_EDID_CHROM_HORIZ = 0x04,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_EDID_CHROM_HORIZ = 0x04,
 	/* Quad subpixels:
 	 * R G
 	 * G B
 	 */
-	DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_RGGB = 0x05,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_RGGB = 0x05,
 	/* Quad subpixels:
 	 * G B
 	 * R G
 	 */
-	DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_GBRG = 0x06,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_GBRG = 0x06,
 	/* Delta (triad) RGB subpixels */
-	DI_CTA_VESA_DDDB_SUBPIXEL_DELTA_RGB = 0x07,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_DELTA_RGB = 0x07,
 	/* Mosaic */
-	DI_CTA_VESA_DDDB_SUBPIXEL_MOSAIC = 0x08,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_MOSAIC = 0x08,
 	/* Quad subpixels: one each of red, green, blue, and one additional
 	 * color (including white) in any order */
-	DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_ANY = 0x09,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_ANY = 0x09,
 	/* Five subpixels, including RGB subpixels aligned as in the case of
-	 * DI_CTA_VESA_DDDB_SUBPIXEL_RGB_VERT, with two additional subpixels
+	 * DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_VERT, with two additional subpixels
 	 * located above or below this group */
-	DI_CTA_VESA_DDDB_SUBPIXEL_FIVE = 0x0A,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_FIVE = 0x0A,
 	/* Six subpixels, including RGB subpixels aligned as in the case of
-	 * DI_CTA_VESA_DDDB_SUBPIXEL_RGB_VERT, with three additional subpixels
+	 * DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_VERT, with three additional subpixels
 	 * located above or below this group */
-	DI_CTA_VESA_DDDB_SUBPIXEL_SIX = 0x0B,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_SIX = 0x0B,
 	/* Clairvoyante, Inc. PenTile Matrix™ layout */
-	DI_CTA_VESA_DDDB_SUBPIXEL_CLAIRVOYANTE_PENTILE = 0x0C,
+	DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_CLAIRVOYANTE_PENTILE = 0x0C,
 };
 
-enum di_cta_vesa_dddb_dithering_type {
-	DI_CTA_VESA_DDDB_DITHERING_NONE = 0, /* None */
-	DI_CTA_VESA_DDDB_DITHERING_SPACIAL = 1, /* Spacial */
-	DI_CTA_VESA_DDDB_DITHERING_TEMPORAL = 2, /* Temporal */
-	DI_CTA_VESA_DDDB_DITHERING_SPATIAL_AND_TEMPORAL = 3, /* Spacial and temporal */
+enum di_cta_vesa_display_device_dithering_type {
+	DI_CTA_VESA_DISPLAY_DEVICE_DITHERING_NONE = 0, /* None */
+	DI_CTA_VESA_DISPLAY_DEVICE_DITHERING_SPACIAL = 1, /* Spacial */
+	DI_CTA_VESA_DISPLAY_DEVICE_DITHERING_TEMPORAL = 2, /* Temporal */
+	DI_CTA_VESA_DISPLAY_DEVICE_DITHERING_SPATIAL_AND_TEMPORAL = 3, /* Spacial and temporal */
 };
 
-struct di_cta_vesa_dddb_additional_primary_chromaticity {
+struct di_cta_vesa_display_device_additional_primary_chromaticity {
 	float x, y;
 };
 
-enum di_cta_vesa_dddb_frame_rate_conversion {
+enum di_cta_vesa_display_device_frame_rate_conversion {
 	/* No dedicated rate conversion hardware is provided */
-	DI_CTA_VESA_DDDB_FRAME_RATE_CONVERSION_NONE = 0,
+	DI_CTA_VESA_DISPLAY_DEVICE_FRAME_RATE_CONVERSION_NONE = 0,
 	/* Frame rate conversion is supported, tearing or other artifacts may
 	 * be visible */
-	DI_CTA_VESA_DDDB_FRAME_RATE_CONVERSION_SINGLE_BUFFERING = 1,
+	DI_CTA_VESA_DISPLAY_DEVICE_FRAME_RATE_CONVERSION_SINGLE_BUFFERING = 1,
 	/* Frame rate conversion is supported, input frames may be duplicated or
 	 * dropped */
-	DI_CTA_VESA_DDDB_FRAME_RATE_CONVERSION_DOUBLE_BUFFERING = 2,
+	DI_CTA_VESA_DISPLAY_DEVICE_FRAME_RATE_CONVERSION_DOUBLE_BUFFERING = 2,
 	/* Frame rate conversion is supported via a more advanced technique
 	 * (e.g. inter-frame interpolation) */
-	DI_CTA_VESA_DDDB_FRAME_RATE_CONVERSION_ADVANCED = 3,
+	DI_CTA_VESA_DISPLAY_DEVICE_FRAME_RATE_CONVERSION_ADVANCED = 3,
 };
 
-enum di_cta_vesa_dddb_resp_time_transition {
-	DI_CTA_VESA_DDDB_RESP_TIME_BLACK_TO_WHITE = 0, /* Black to white */
-	DI_CTA_VESA_DDDB_RESP_TIME_WHITE_TO_BLACK = 1, /* White to black */
+enum di_cta_vesa_display_device_resp_time_transition {
+	DI_CTA_VESA_DISPLAY_DEVICE_RESP_TIME_BLACK_TO_WHITE = 0, /* Black to white */
+	DI_CTA_VESA_DISPLAY_DEVICE_RESP_TIME_WHITE_TO_BLACK = 1, /* White to black */
 };
 
 /**
  * VESA Display Device Data Block (DDDB), defined in VESA Display Device Data
  * Block (DDDB) Standard version 1.
  */
-struct di_cta_vesa_dddb {
+struct di_cta_vesa_display_device_block {
 	/* Interface type */
-	enum di_cta_vesa_dddb_interface_type interface_type;
+	enum di_cta_vesa_display_device_interface_type interface_type;
 	/* Number of lanes/channels, zero if N/A */
 	int32_t num_channels;
 	/* Interface standard version and release number */
 	int32_t interface_version, interface_release;
 	/* Content protection support */
-	enum di_cta_vesa_dddb_content_protection content_protection;
+	enum di_cta_vesa_display_device_content_protection content_protection;
 	/* Minimum and maximum clock frequency (in mega-hertz), zero if unset
 	 * (ie. maximum and minimum as permitted under the appropriate interface
 	 * specification or standard) */
@@ -595,19 +645,19 @@ struct di_cta_vesa_dddb {
 	/* Aspect ratio taken as long axis divided by short axis */
 	float aspect_ratio;
 	/* Default orientation */
-	enum di_cta_vesa_dddb_default_orientation default_orientation;
+	enum di_cta_vesa_display_device_default_orientation default_orientation;
 	/* Rotation capability */
-	enum di_cta_vesa_dddb_rotation_cap rotation_cap;
+	enum di_cta_vesa_display_device_rotation_cap rotation_cap;
 	/* Zero pixel location */
-	enum di_cta_vesa_dddb_zero_pixel_location zero_pixel_location;
+	enum di_cta_vesa_display_device_zero_pixel_location zero_pixel_location;
 	/* Scan direction */
-	enum di_cta_vesa_dddb_scan_direction scan_direction;
+	enum di_cta_vesa_display_device_scan_direction scan_direction;
 	/* Subpixel layout */
-	enum di_cta_vesa_dddb_subpixel_layout subpixel_layout;
+	enum di_cta_vesa_display_device_subpixel_layout subpixel_layout;
 	/* Horizontal and vertical dot/pixel pitch (in millimeters) */
 	float horiz_pitch_mm, vert_pitch_mm;
 	/* Dithering type */
-	enum di_cta_vesa_dddb_dithering_type dithering_type;
+	enum di_cta_vesa_display_device_dithering_type dithering_type;
 	/* Direct drive: no scaling, de-interlacing, frame-rate conversion, etc.
 	 * between this interface and the panel or other display device */
 	bool direct_drive;
@@ -629,7 +679,7 @@ struct di_cta_vesa_dddb {
 	 * absolute value of 254 ms */
 	int32_t audio_delay_ms;
 	/* Frame rate/mode conversion */
-	enum di_cta_vesa_dddb_frame_rate_conversion frame_rate_conversion;
+	enum di_cta_vesa_display_device_frame_rate_conversion frame_rate_conversion;
 	/* Frame rate range (in Hz), with the maximum value of 63 Hz */
 	int32_t frame_rate_range_hz;
 	/* Native/nominal rate (in Hz) */
@@ -641,9 +691,9 @@ struct di_cta_vesa_dddb {
 	/* Additional primary color chromaticities given as 1931 CIE xy color
 	 * space coordinates (also defines the color of subpixels for some
 	 * subpixel layouts) */
-	struct di_cta_vesa_dddb_additional_primary_chromaticity additional_primary_chromaticities[3];
+	struct di_cta_vesa_display_device_additional_primary_chromaticity additional_primary_chromaticities[3];
 	/* Response time transition */
-	enum di_cta_vesa_dddb_resp_time_transition resp_time_transition;
+	enum di_cta_vesa_display_device_resp_time_transition resp_time_transition;
 	/* Response time (in milliseconds), with the maximum value of 127 ms */
 	int32_t resp_time_ms;
 	/* Overscan horizontal and vertical percentage */
@@ -656,8 +706,8 @@ struct di_cta_vesa_dddb {
  * Returns NULL if the data block tag is not
  * DI_CTA_DATA_BLOCK_VESA_DISPLAY_DEVICE.
  */
-const struct di_cta_vesa_dddb *
-di_cta_data_block_get_vesa_dddb(const struct di_cta_data_block *block);
+const struct di_cta_vesa_display_device_block *
+di_cta_data_block_get_vesa_display_device(const struct di_cta_data_block *block);
 
 /**
  * CTA colorimetry data block, defined in section 7.5.5.
@@ -697,7 +747,7 @@ di_cta_data_block_get_colorimetry(const struct di_cta_data_block *block);
  * Supported Electro-Optical Transfer Functions for a CTA HDR static metadata
  * block.
  */
-struct di_cta_hdr_static_metadata_block_eotfs {
+struct di_cta_hdr_static_metadata_eotfs {
 	/* Traditional gamma - SDR luminance range */
 	bool traditional_sdr;
 	/* Traditional gamma - HDR luminance range */
@@ -711,7 +761,7 @@ struct di_cta_hdr_static_metadata_block_eotfs {
 /**
  * Supported static metadata descriptors for a CTA HDR static metadata block.
  */
-struct di_cta_hdr_static_metadata_block_descriptors {
+struct di_cta_hdr_static_metadata_descriptors {
 	/* Static Metadata Type 1 */
 	bool type1;
 };
@@ -727,9 +777,9 @@ struct di_cta_hdr_static_metadata_block {
 	/* Desired content min luminance (cd/m²), zero if unset */
 	float desired_content_min_luminance;
 	/* Supported EOFTs */
-	const struct di_cta_hdr_static_metadata_block_eotfs *eotfs;
+	const struct di_cta_hdr_static_metadata_eotfs *eotfs;
 	/* Supported descriptors */
-	const struct di_cta_hdr_static_metadata_block_descriptors *descriptors;
+	const struct di_cta_hdr_static_metadata_descriptors *descriptors;
 };
 
 /**
@@ -742,13 +792,13 @@ const struct di_cta_hdr_static_metadata_block *
 di_cta_data_block_get_hdr_static_metadata(const struct di_cta_data_block *block);
 
 /* Additional HDR Dynamic Metadata Type 1 information */
-struct di_cta_hdr_dynamic_metadata_block_type1 {
+struct di_cta_hdr_dynamic_metadata_type1 {
 	uint8_t type_1_hdr_metadata_version;
 };
 
 /* Additional HDR Dynamic Metadata Type 2 (ETSI TS 103 433-1) information.
  * Defined in ETSI TS 103 433-1 Annex G.2 HDR Dynamic Metadata Data Block. */
-struct di_cta_hdr_dynamic_metadata_block_type2 {
+struct di_cta_hdr_dynamic_metadata_type2 {
 	uint8_t ts_103_433_spec_version;
 	bool ts_103_433_1_capable;
 	bool ts_103_433_2_capable;
@@ -756,15 +806,15 @@ struct di_cta_hdr_dynamic_metadata_block_type2 {
 };
 
 /* Additional HDR Dynamic Metadata Type 3 information */
-struct di_cta_hdr_dynamic_metadata_block_type3;
+struct di_cta_hdr_dynamic_metadata_type3;
 
 /* Additional HDR Dynamic Metadata Type 4 information */
-struct di_cta_hdr_dynamic_metadata_block_type4 {
+struct di_cta_hdr_dynamic_metadata_type4 {
 	uint8_t type_4_hdr_metadata_version;
 };
 
 /* Additional HDR Dynamic Metadata Type 256 information */
-struct di_cta_hdr_dynamic_metadata_block_type256 {
+struct di_cta_hdr_dynamic_metadata_type256 {
 	uint8_t graphics_overlay_flag_version;
 };
 
@@ -773,15 +823,15 @@ struct di_cta_hdr_dynamic_metadata_block_type256 {
  */
 struct di_cta_hdr_dynamic_metadata_block {
 	/* non-NULL if Dynamic Metadata Type 1 is supported. */
-	const struct di_cta_hdr_dynamic_metadata_block_type1 *type1;
+	const struct di_cta_hdr_dynamic_metadata_type1 *type1;
 	/* non-NULL if Dynamic Metadata Type 2 is supported. */
-	const struct di_cta_hdr_dynamic_metadata_block_type2 *type2;
+	const struct di_cta_hdr_dynamic_metadata_type2 *type2;
 	/* non-NULL if Dynamic Metadata Type 3 is supported. */
-	const struct di_cta_hdr_dynamic_metadata_block_type3 *type3;
+	const struct di_cta_hdr_dynamic_metadata_type3 *type3;
 	/* non-NULL if Dynamic Metadata Type 4 is supported. */
-	const struct di_cta_hdr_dynamic_metadata_block_type4 *type4;
+	const struct di_cta_hdr_dynamic_metadata_type4 *type4;
 	/* non-NULL if Dynamic Metadata Type 256 (0x0100) is supported. */
-	const struct di_cta_hdr_dynamic_metadata_block_type256 *type256;
+	const struct di_cta_hdr_dynamic_metadata_type256 *type256;
 };
 
 /**
@@ -799,30 +849,45 @@ di_cta_data_block_get_hdr_dynamic_metadata(const struct di_cta_data_block *block
 struct di_cta_svd {
 	/* Video Identification Code (VIC) */
 	uint8_t vic;
+	/* Original index of the VIC in this block's array. Some maps refer to
+	 * this value, such as the YCbCr 4:2:0 Capability Map. */
+	uint8_t original_index;
 	/* Whether this is a native video format */
 	bool native;
 };
 
 /**
- * Get an array of short video descriptors from a CTA data block.
- *
- * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_VIDEO.
- *
- * The returned array is NULL-terminated.
+ * Video Data Block, defined in section 7.5.1.
  */
-const struct di_cta_svd *const *
-di_cta_data_block_get_svds(const struct di_cta_data_block *block);
+struct di_cta_video_block {
+	/* Short video descriptors. The array is NULL-terminated. */
+	const struct di_cta_svd *const *svds;
+};
 
 /**
- * Get an array of short video descriptors which only allow YCbCr 4:2:0 sampling
- * mode from a CTA data block.
+ * Get the video from a CTA data block.
+ *
+ * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_VIDEO.
+ */
+const struct di_cta_video_block *
+di_cta_data_block_get_video(const struct di_cta_data_block *block);
+
+/**
+ * Video Data Block, defined in section 7.5.1.
+ */
+struct di_cta_ycbcr420_video_block {
+	/* Short video descriptors which only allow YCbCr 4:2:0 sampling mode.
+	 * The array is NULL-terminated. */
+	const struct di_cta_svd *const *svds;
+};
+
+/**
+ * Get the YCbCr video from a CTA data block.
  *
  * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_YCBCR420.
- *
- * The returned array is NULL-terminated.
  */
-const struct di_cta_svd *const *
-di_cta_data_block_get_ycbcr420_svds(const struct di_cta_data_block *block);
+const struct di_cta_ycbcr420_video_block *
+di_cta_data_block_get_ycbcr420_video(const struct di_cta_data_block *block);
 
 enum di_cta_vesa_transfer_characteristics_usage {
 	/* White transfer characteristic */
@@ -843,7 +908,7 @@ enum di_cta_vesa_transfer_characteristics_usage {
  * the normalized relative luminance at that input. The first value includes the
  * relative black level luminance.
  */
-struct di_cta_vesa_transfer_characteristics {
+struct di_cta_vesa_transfer_characteristics_block {
 	enum di_cta_vesa_transfer_characteristics_usage usage;
 	uint8_t points_len;
 	float points[32];
@@ -859,20 +924,20 @@ struct di_cta_vesa_transfer_characteristics {
  * Characteristic data block.
  * If such a blob is found, please share it with upstream!
  */
-const struct di_cta_vesa_transfer_characteristics *
+const struct di_cta_vesa_transfer_characteristics_block *
 di_cta_data_block_get_vesa_transfer_characteristics(const struct di_cta_data_block *block);
 
 /**
  * CTA YCbCr 4:2:0 Capability Map block, defined in section 7.5.11.
  */
-struct di_cta_ycbcr420_cap_map;
+struct di_cta_ycbcr420_cap_map_block;
 
 /**
  * Returns true if the SVD in regular Video Data Blocks at index `svd_index`
  * supports YCbCr 4:2:0 subsampling.
  */
 bool
-di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map *cap_map,
+di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map_block *cap_map,
 				  size_t svd_index);
 
 /**
@@ -880,7 +945,7 @@ di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map *cap_map,
  *
  * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_YCBCR420_CAP_MAP.
  */
-const struct di_cta_ycbcr420_cap_map *
+const struct di_cta_ycbcr420_cap_map_block *
 di_cta_data_block_get_ycbcr420_cap_map(const struct di_cta_data_block *block);
 
 enum di_cta_hdmi_audio_3d_channels {
@@ -929,6 +994,155 @@ struct di_cta_hdmi_audio_block {
  */
 const struct di_cta_hdmi_audio_block *
 di_cta_data_block_get_hdmi_audio(const struct di_cta_data_block *block);
+
+/**
+ * HDR10+ Vendor-Specific Video Data Block
+ */
+struct di_cta_hdr10plus_block {
+	/* Application version */
+	int version;
+	/* Peak Luminance in nits; 0 for invalid. */
+	int peak_lum;
+	/* Full Frame Peak Luminance in nits; 0 for invalid. */
+	int ff_peak_lum;
+};
+
+/**
+ * Get the HDR10+ information from a CTA data block.
+ *
+ * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_HDR10PLUS.
+ */
+const struct di_cta_hdr10plus_block *
+di_cta_data_block_get_hdr10plus(const struct di_cta_data_block *block);
+
+/**
+ * Dolby Video Colorimetry
+ */
+enum di_cta_dolby_video_colorimetry {
+	/* BT.709 Colorimetry */
+	DI_CTA_DOLBY_VIDEO_COLORIMETRY_BT_709,
+	/* P3 D65 Colorimetry */
+	DI_CTA_DOLBY_VIDEO_COLORIMETRY_P3_D65,
+};
+
+/**
+ * Dolby Video YUV 4:4:4 support
+ */
+enum di_cta_dolby_video_yuv444 {
+	/* No YUV 4:4:4 support */
+	DI_CTA_DOLBY_VIDEO_YUV444_NONE = 0,
+	/* YUV 4:4:4 support for 10 bit signals */
+	DI_CTA_DOLBY_VIDEO_YUV444_10_BITS = 1,
+	/* YUV 4:4:4 support for 12 bit signals */
+	DI_CTA_DOLBY_VIDEO_YUV444_12_BITS = 2,
+};
+
+/**
+ * Dolby Video Version 0 Data
+ */
+struct di_cta_dolby_video_block_v0 {
+	/* YUV 4:2:2 support for 12 bit signals */
+	bool yuv422_12bit;
+	/* Support for global dimming */
+	bool global_dimming;
+	/* Support for 2160p60 */
+	bool supports_2160p60;
+	/* Supported dynamic metadata version (major) */
+	int dynamic_metadata_version_major;
+	/* Supported dynamic metadata version (minor) */
+	int dynamic_metadata_version_minor;
+	/* Minimum target luminance as a 12 bit PQ signal level */
+	int target_pq_12b_level_min;
+	/* Maximum target luminance as a 12 bit PQ signal level */
+	int target_pq_12b_level_max;
+	/* Primaries */
+	double red_x, red_y, green_x, green_y, blue_x, blue_y, white_x, white_y;
+};
+
+/**
+ * Dolby Video Version 1 Data
+ */
+struct di_cta_dolby_video_block_v1 {
+	/* YUV 4:2:2 support for 12 bit signals */
+	bool yuv422_12bit;
+	/* Support for global dimming */
+	bool global_dimming;
+	/* Support for 2160p60 */
+	bool supports_2160p60;
+	/* Supported dynamic metadata version */
+	int dynamic_metadata_version;
+	/* Supported colorimetry */
+	enum di_cta_dolby_video_colorimetry colorimetry;
+	/* Minimum target luminance in nits */
+	double target_luminance_min;
+	/* Maximum target luminance in nits */
+	double target_luminance_max;
+	/* Supports the Low-Latency mode in addition to the Standard mode */
+	bool mode_low_latency;
+	/* Indicates if the Primaries are unique */
+	bool unique_primaries;
+	/* Primaries */
+	double red_x, red_y, green_x, green_y, blue_x, blue_y;
+};
+
+/**
+ * Dolby Video Version 2 Data
+ */
+struct di_cta_dolby_video_block_v2 {
+	/* YUV 4:2:2 support for 12 bit signals */
+	bool yuv422_12bit;
+	/* Support for global dimming */
+	bool global_dimming;
+	/* Supported dynamic metadata version */
+	int dynamic_metadata_version;
+	/* Support for Backlight Control */
+	bool backlight_control;
+	/* Minimum backlight luminance in nits */
+	double backlight_luminance_min;
+	/* Supports the Standard mode in addition to the Low-Latency mode */
+	bool mode_standard;
+	/* Supports the Low-Latency-HDMI mode in addition to the Low-Latency mode */
+	bool mode_low_latency_hdmi;
+	/* YUV 4:4:4 support */
+	enum di_cta_dolby_video_yuv444 yuv444;
+	/* Minimum target luminance as a 12 bit PQ signal level */
+	int target_pq_12b_level_min;
+	/* Maximum target luminance as a 12 bit PQ signal level */
+	int target_pq_12b_level_max;
+	/* Unique Primaries */
+	double red_x, red_y, green_x, green_y, blue_x, blue_y;
+};
+
+/**
+ * Dolby Video Data Block version
+ */
+enum di_cta_dolby_video_version {
+	DI_CTA_DOLBY_VIDEO_VERSION0,
+	DI_CTA_DOLBY_VIDEO_VERSION1,
+	DI_CTA_DOLBY_VIDEO_VERSION2,
+};
+
+/**
+ * Dolby Video Data Block
+ */
+struct di_cta_dolby_video_block {
+	/* The version of this block */
+	enum di_cta_dolby_video_version version;
+	/* Version 0 data. NULL if the version of the block is not DI_CTA_DOLBY_VIDEO_VERSION0 */
+	const struct di_cta_dolby_video_block_v0 *v0;
+	/* Version 1 data. NULL if the version of the block is not DI_CTA_DOLBY_VIDEO_VERSION1 */
+	const struct di_cta_dolby_video_block_v1 *v1;
+	/* Version 2 data. NULL if the version of the block is not DI_CTA_DOLBY_VIDEO_VERSION2 */
+	const struct di_cta_dolby_video_block_v2 *v2;
+};
+
+/**
+ * Get the Dolby Vision information from a CTA data block.
+ *
+ * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_DOLBY_VIDEO.
+ */
+const struct di_cta_dolby_video_block *
+di_cta_data_block_get_dolby_video(const struct di_cta_data_block *block);
 
 /**
  * InfoFrame types, defined in table 7.
@@ -980,7 +1194,7 @@ di_cta_data_block_get_infoframe(const struct di_cta_data_block *block);
 /**
  * Room Configuration Data Block, defined in section 7.5.15.
  */
-struct di_cta_room_configuration {
+struct di_cta_room_configuration_block {
 	/* Present speakers */
 	struct di_cta_speaker_allocation speakers;
 	/* Total number of L-PCM channels */
@@ -1006,7 +1220,7 @@ struct di_cta_room_configuration {
  *
  * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_ROOM_CONFIG.
  */
-const struct di_cta_room_configuration *
+const struct di_cta_room_configuration_block *
 di_cta_data_block_get_room_configuration(const struct di_cta_data_block *block);
 
 enum di_cta_speaker_placement {
@@ -1069,9 +1283,9 @@ enum di_cta_speaker_placement {
 };
 
 /**
- * Speaker Location Data Block, defined in section 7.5.16.
+ * Speaker Location Descriptor, defined in section 7.5.16.
  */
-struct di_cta_speaker_locations {
+struct di_cta_speaker_location_descriptor {
 	/* Index of the audio channel where the audio for the described speaker
 	 * is to be transmitted. */
 	int channel_index;
@@ -1086,14 +1300,30 @@ struct di_cta_speaker_locations {
 };
 
 /**
- * Get an array of Speaker Locations.
+ * Speaker Location Data Block, defined in section 7.5.16.
+ */
+struct di_cta_speaker_location_block {
+	/* Speaker Location Descriptors. The array is NULL-terminated. */
+	const struct di_cta_speaker_location_descriptor *const *locations;
+};
+
+/**
+ * Get the Speaker Locations from a CTA data block.
  *
  * Returns NULL if the data block tag is not DI_CTA_DATA_BLOCK_SPEAKER_LOCATION.
- *
- * The returned array is NULL-terminated.
  */
-const struct di_cta_speaker_locations *const *
+const struct di_cta_speaker_location_block *
 di_cta_data_block_get_speaker_locations(const struct di_cta_data_block *block);
+
+/* See <libdisplay-info/displayid.h> */
+struct di_displayid_type_i_ii_vii_timing;
+
+/**
+ * Type VII Video Timing Data Block, defined in section 7.5.17.1
+ */
+struct di_cta_type_vii_timing_block {
+	const struct di_displayid_type_i_ii_vii_timing *timing;
+};
 
 /**
  * Get the DisplayID Type VII Video Timing from a CTA data block.
@@ -1101,16 +1331,254 @@ di_cta_data_block_get_speaker_locations(const struct di_cta_data_block *block);
  * Returns NULL if the data block tag is not
  * DI_CTA_DATA_BLOCK_DISPLAYID_VIDEO_TIMING_VII.
  */
-const struct di_displayid_type_i_ii_vii_timing *
+const struct di_cta_type_vii_timing_block *
 di_cta_data_block_get_did_type_vii_timing(const struct di_cta_data_block *block);
 
 /**
- * Get a list of EDID detailed timing definitions.
+ * HDMI vendor-specific data block.
  *
- * The returned array is NULL-terminated.
+ * This block is defined in HDMI 1.4b section 8.3.2.
  */
-const struct di_edid_detailed_timing_def *const *
-di_edid_cta_get_detailed_timing_defs(const struct di_edid_cta *cta);
+struct di_cta_vendor_hdmi_block {
+	/* Source physical address */
+	uint16_t source_phys_addr;
+	/* Supports AI */
+	bool supports_ai;
+	/* Supports DC 48-bit */
+	bool supports_dc_48bit;
+	/* Supports DC 36-bit */
+	bool supports_dc_36bit;
+	/* Supports DC 30-bit */
+	bool supports_dc_30bit;
+	/* Supports DC Y444 */
+	bool supports_dc_y444;
+	/* Supports DVI dual */
+	bool supports_dvi_dual;
+	/* Max TMDS clock (MHz). Zero if the sink doesn't support TMDS clock
+	 * frequencies > 165MHz */
+	int max_tmds_clock;
+	/* Supports content type graphics */
+	bool supports_content_graphics;
+	/* Supports content type photo */
+	bool supports_content_photo;
+	/* Supports content type cinema */
+	bool supports_content_cinema;
+	/* Supports content type game */
+	bool supports_content_game;
+	/**
+	 * If !has_latency and !has_interlaced_latency, we have no latency
+	 * information at all.
+	 *
+	 * If only has_latency, video/audio latency fields are valid and
+	 * should be used for both progressive and interlaced video/audio
+	 * formats.
+	 *
+	 * If both are valid, it means that video_latency and audio_latency
+	 * should be used for progressive video/audio formats, and their
+	 * interlaced counterpart for interlaced formats.
+	 */
+	bool has_latency;
+	bool has_interlaced_latency;
+	/* Latency values (miliseconds). Invalid if zeroed or unsupported. */
+	bool supports_progressive_video;
+	bool supports_progressive_audio;
+	bool supports_interlaced_video;
+	bool supports_interlaced_audio;
+	int progressive_video_latency;
+	int progressive_audio_latency;
+	int interlaced_video_latency;
+	int interlaced_audio_latency;
+	/* HDMI VIC's. List may be empty. */
+	size_t vics_len;
+	const uint8_t *vics;
+};
+
+/**
+ * Get the vendor-specific HDMI information from a CTA data block.
+ *
+ * Note, the HDMI and HDMI Forum vendor-specific data blocks are different.
+ *
+ * Returns NULL if the data block tag is not
+ * DI_CTA_DATA_BLOCK_VENDOR_HDMI.
+ */
+const struct di_cta_vendor_hdmi_block *
+di_cta_data_block_get_vendor_hdmi(const struct di_cta_data_block *block);
+
+/**
+ * Fixed Rate Link (FRL) support.
+ */
+enum di_cta_hdmi_frl {
+	/* Fixed Rate Link is not supported */
+	DI_CTA_HDMI_FRL_UNSUPPORTED = 0,
+	/* 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_3GBPS_3LANES = 1,
+	/* 6 Gbit/s & 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_6GBPS_3LANES = 2,
+	/* 6 Gbit/s per lane on 4 lanes,
+	 * 6 Gbit/s & 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_6GBPS_4LANES = 3,
+	/* 8 Gbit/s & 6 Gbit/s per lane on 4 lanes,
+	 * 6 Gbit/s & 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_8GBPS_4LANES = 4,
+	/* 10 Gbit/s & 8 Gbit/s & 6 Gbit/s per lane on 4 lanes,
+	 * 6 Gbit/s & 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_10GBPS_4LANES = 5,
+	/* 12 Gbit/s & 10 Gbit/s & 8 Gbit/s & 6 Gbit/s per lane on 4 lanes,
+	 * 6 Gbit/s & 3 Gbit/s per lane on 3 lanes */
+	DI_CTA_HDMI_FRL_12GBPS_4LANES = 6,
+};
+
+enum di_cta_hdmi_dsc_max_slices {
+	/* DSC is not supported */
+	DI_CTA_HDMI_DSC_MAX_SLICES_UNSUPPORTED = 0,
+	/* up to 1 slice, up to 340 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_1_340MHZ = 1,
+	/* up to 2 slice, up to 340 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_2_340MHZ = 2,
+	/* up to 4 slice, up to 340 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_4_340MHZ = 3,
+	/* up to 8 slice, up to 340 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_8_340MHZ = 4,
+	/* up to 8 slice, up to 400 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_8_400MHZ = 5,
+	/* up to 12 slice, up to 400 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_12_400MHZ = 6,
+	/* up to 16 slice, up to 400 MHz/KSliceAdjust */
+	DI_CTA_HDMI_DSC_MAX_SLICES_16_400MHZ = 7,
+};
+
+/**
+ * Display Stream Compression (DSC) support.
+ */
+struct di_cta_hdmi_dsc {
+	/* Supports Display Stream Compression for 10bpc */
+	bool supports_10bpc;
+	/* Supports Display Stream Compression for 12bpc */
+	bool supports_12bpc;
+	/* Supports Display Stream Compression for any bpc between 1 and 16 */
+	bool supports_all_bpc;
+	/* Supports Display Stream Compression for 4:2:0 pixel encodings */
+	bool supports_native_420;
+	/* Maximum number of horizontal slices */
+	enum di_cta_hdmi_dsc_max_slices max_slices;
+	/* Maximum FRL_Rate for DSC */
+	enum di_cta_hdmi_frl max_frl_rate;
+	/* Maximum total number of bytes in a line of chunks, zero if
+	 * unsupported */
+	int max_total_chunk_bytes;
+};
+
+/**
+ * HDMI Sink Capability Data Structure (SCDS).
+ *
+ * This data is exposed via HDMI Forum Vendor-Specific Data Block (HF-VSDB) or
+ * the HDMI Forum Sink Capability Data Block (HF-SCDB).
+ */
+struct di_cta_hdmi_scds {
+	/* Version */
+	int version;
+	/* Maximum TMDS character rate in MHz, zero if TMDS Character Rates <= 340 Mcsc */
+	int max_tmds_char_rate_mhz;
+	/* Supports 3D OSD disparity indication in HF-VSIF */
+	bool supports_3d_osd_disparity;
+	/* Supports 3D dual view signaling in HF-VSIF */
+	bool supports_3d_dual_view;
+	/* Supports 3D independent view signaling in HF-VSIF */
+	bool supports_3d_independent_view;
+	/* Supports scrambling for TMDS character rates at or below 340 Mcsc */
+	bool supports_lte_340mcsc_scramble;
+	/* Supports Color Content Bits Per Component Indication */
+	bool supports_ccbpci;
+	/* Supports Cable Status indication via writes to the SCDC */
+	bool supports_cable_status;
+	/* Supports SCDC read request initiation */
+	bool supports_scdc_read_request;
+	/* Supports SCDC */
+	bool supports_scdc;
+	/* Supports 10 bits per component deep color 4:2:0 pixel encoding */
+	bool supports_dc_30bit_420;
+	/* Supports 12 bits per component deep color 4:2:0 pixel encoding */
+	bool supports_dc_36bit_420;
+	/* Supports 16 bits per component deep color 4:2:0 pixel encoding */
+	bool supports_dc_48bit_420;
+	/* Supports CTA-861-I VIC indication in the AVI InfoFrame in all cases */
+	bool supports_uhd_vic;
+	/* Fixed Rate Link (FRL) support */
+	enum di_cta_hdmi_frl max_frl_rate;
+	/* Supports FAPA beginning on the first horizontal Blank Pixel
+	 * immediately following the first Active Video Pixel of a video
+	 * frame/field */
+	bool supports_fapa_start_location;
+	/* Supports Auto Low-Latency Mode */
+	bool supports_allm;
+	/* Supports Fast VActive */
+	bool supports_fva;
+	/* Supports negative M_VRR values when VRR and FVA are enabled */
+	bool supports_neg_mvrr;
+	/* Supports fractional and integer media rates that lie below the
+	 * specified VRR_MIN when VRR is enabled and M_CONST is in use */
+	bool supports_cinema_vrr;
+	/* Has a limit on rate-of-change variations in M_VRR values */
+	bool m_delta;
+	/* Supports QMS VRR */
+	bool supports_qms;
+	/* Supports FAPA End to Vactive upper bound of 360µs */
+	bool supports_fapa_end_extended;
+	/* Lowest frame rate in Hz for Variable Refresh Rate, zero if VRR is
+	 * not supported */
+	int vrr_min_hz;
+	/* Highest frame rate in Hz for Variable Refresh Rate, zero if unset */
+	int vrr_max_hz;
+	/* Indicates the lowest frame rate supported for QMS. Either VRR_MIN
+	 * when unset, otherwise 24/1.001 Hz */
+	bool qms_tfr_min;
+	/* Indicates the highest frame rate supported for QMS. Either VRR_MAX
+	 * when set, otherwise 60Hz */
+	bool qms_tfr_max;
+	/* Display Stream Compression (DSC) support, NULL if VESA DSC 1.2a is
+	 * unsupported */
+	const struct di_cta_hdmi_dsc *dsc;
+};
+
+/**
+ * HDMI Forum vendor-specific data block (HF-VSDB).
+ *
+ * This block is defined in HDMI 2.1 section 10.3.2.
+ */
+struct di_cta_vendor_hdmi_forum_block {
+	/* The content of a HF-VSDB is a HDMI SCDS. */
+	struct di_cta_hdmi_scds scds;
+};
+
+/**
+ * Get the vendor-specific HDMI Forum information from a CTA data block.
+ *
+ * Note, the HDMI and HDMI Forum vendor-specific data blocks are different.
+ *
+ * Returns NULL if the data block tag is not
+ * DI_CTA_DATA_BLOCK_VENDOR_HDMI_FORUM.
+ */
+const struct di_cta_vendor_hdmi_forum_block *
+di_cta_data_block_get_vendor_hdmi_forum(const struct di_cta_data_block *block);
+
+/**
+ * HDMI Forum Sink Capability Data Block (HF-SCDB).
+ *
+ * This block is defined in HDMI 2.1a
+ */
+struct di_cta_hdmi_forum_sink_cap {
+	/* The content of a HF-SCDB is a HDMI SCDS. */
+	struct di_cta_hdmi_scds scds;
+};
+
+/**
+ * Get the HDMI Forum Sink Capability (HF-SCDB) from a CTA data block.
+ *
+ * Returns NULL if the data block tag is not
+ * DI_CTA_DATA_BLOCK_HDMI_SINK_CAP.
+ */
+const struct di_cta_hdmi_forum_sink_cap *
+di_cta_data_block_get_hdmi_sink_cap(const struct di_cta_data_block *block);
 
 enum di_cta_svr_type {
 	/* reference contains a VIC */
@@ -1141,17 +1609,24 @@ struct di_cta_svr {
 	uint8_t t7_t10_vtdb_index;
 };
 
+
 /**
- * Get an array of Short Video References (SVRs) from a CTA data block. The
- * first SVR refers to the most-preferred Video Format, while the next SVRs
- * are listed in order of decreasing preference.
+ * Video Format Preference Data Block, defined in section 7.5.12.
+ */
+struct di_cta_video_format_pref_block {
+	/* Short Video References (SVRs). The array is NULL-terminated.
+	 * The first SVR refers to the most-preferred Video Format, while the
+	 * next SVRs are listed in order of decreasing preference. */
+	const struct di_cta_svr *const *svrs;
+};
+
+/**
+ * Get the Video Format Preference information from a CTA data block.
  *
  * Returns NULL if the data block tag is not
  * DI_CTA_DATA_BLOCK_VIDEO_FORMAT_PREF.
- *
- * The returned array is NULL-terminated.
  */
-const struct di_cta_svr *const *
-di_cta_data_block_get_svrs(const struct di_cta_data_block *block);
+const struct di_cta_video_format_pref_block *
+di_cta_data_block_get_video_format_pref(const struct di_cta_data_block *block);
 
 #endif

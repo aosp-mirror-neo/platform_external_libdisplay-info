@@ -1,7 +1,7 @@
 project(
 	'libdisplay-info',
 	'c',
-	version: '0.2.0',
+	version: '0.3.0',
 	license: 'MIT',
 	meson_version: '>= 0.57.0',
 	default_options: [
@@ -60,9 +60,11 @@ di_lib = library(
 		'cta-vic-table.c',
 		'cvt.c',
 		'displayid.c',
+		'displayid2.c',
 		'dmt-table.c',
 		'edid.c',
 		'gtf.c',
+		'hdmi-vic-table.c',
 		'info.c',
 		'log.c',
 		'memory-stream.c',

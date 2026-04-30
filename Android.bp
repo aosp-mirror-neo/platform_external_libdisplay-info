@@ -68,9 +68,11 @@ cc_library_static {
         "cta-vic-table.c",
         "cvt.c",
         "displayid.c",
+        "displayid2.c",
         "dmt-table.c",
         "edid.c",
         "gtf.c",
+        "hdmi-vic-table.c",
         "info.c",
         "log.c",
         "memory-stream.c",
@@ -84,8 +86,10 @@ cc_binary {
     srcs: [
         "di-edid-decode/cta.c",
         "di-edid-decode/displayid.c",
+        "di-edid-decode/displayid2.c",
         "di-edid-decode/edid.c",
         "di-edid-decode/main.c",
+        "di-edid-decode/util.c",
     ],
     static_libs: [
         "libdisplay_info",

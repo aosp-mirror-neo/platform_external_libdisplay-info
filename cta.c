@@ -27,6 +27,13 @@
  * Number of bytes in a HDMI 3D audio descriptor.
  */
 #define CTA_HDMI_AUDIO_3D_DESCRIPTOR_SIZE 4
+/**
+ * IEEE Organizationally unique identifiers
+ */
+#define IEEE_OUI_DOLBY 0x00D046
+#define IEEE_OUI_HDR10PLUS 0x90848B
+#define IEEE_OUI_HDMI 0x000C03
+#define IEEE_OUI_HDMI_FORUM 0xC45DD8
 
 const struct di_cta_video_format *
 di_cta_video_format_from_vic(uint8_t vic)
@@ -35,6 +42,19 @@ di_cta_video_format_from_vic(uint8_t vic)
 	    _di_cta_video_formats[vic].vic == 0)
 		return NULL;
 	return &_di_cta_video_formats[vic];
+}
+
+const struct di_cta_hdmi_video_format *
+di_cta_hdmi_video_format_from_hdmi_vic(uint8_t hdmi_vic)
+{
+	size_t i;
+
+	for (i = 0; i < _di_cta_hdmi_video_formats_len; i++) {
+		if (_di_cta_hdmi_video_formats[i].vic == hdmi_vic)
+			return &_di_cta_hdmi_video_formats[i];
+	}
+
+	return NULL;
 }
 
 static void
@@ -62,7 +82,8 @@ add_failure_until(struct di_edid_cta *cta, int revision, const char fmt[], ...)
 }
 
 static struct di_cta_svd *
-parse_svd(struct di_edid_cta *cta, uint8_t raw, const char *prefix)
+parse_svd(struct di_edid_cta *cta, uint8_t raw, uint8_t original_index,
+	  const char *prefix)
 {
 	struct di_cta_svd svd, *svd_ptr;
 
@@ -76,11 +97,13 @@ parse_svd(struct di_edid_cta *cta, uint8_t raw, const char *prefix)
 	} else if (raw <= 127 || raw >= 193) {
 		svd = (struct di_cta_svd) {
 			.vic = raw,
+			.original_index = original_index,
 		};
 	} else {
 		svd = (struct di_cta_svd) {
 			.vic = get_bit_range(raw, 6, 0),
 			.native = true,
+			.original_index = original_index,
 		};
 	}
 
@@ -92,45 +115,418 @@ parse_svd(struct di_edid_cta *cta, uint8_t raw, const char *prefix)
 }
 
 static bool
-parse_video_block(struct di_edid_cta *cta, struct di_cta_video_block *video,
+parse_video_block(struct di_edid_cta *cta, struct di_cta_video_block_priv *video,
 		  const uint8_t *data, size_t size)
 {
-	size_t i;
+	uint8_t i;
 	struct di_cta_svd *svd;
 
 	if (size == 0)
 		add_failure(cta, "Video Data Block: Empty Data Block");
 
+	assert(size < (1 << 8));
+
 	for (i = 0; i < size; i++) {
-		svd = parse_svd(cta, data[i], "Video Data Block");
+		svd = parse_svd(cta, data[i], i, "Video Data Block");
 		if (!svd)
 			continue;
 		assert(video->svds_len < EDID_CTA_MAX_VIDEO_BLOCK_ENTRIES);
 		video->svds[video->svds_len++] = svd;
 	}
 
+	video->base.svds = (const struct di_cta_svd *const *)video->svds;
+	return true;
+}
+
+static int
+hdmi_latency_from_raw(struct di_edid_cta *cta, const char *block_name,
+		      const char *type, uint8_t raw)
+{
+	/* Unknown latency.  */
+	if (raw == 0)
+		return 0;
+
+	/* Audio/video not supported. */
+	if (raw == 255)
+		return 0;
+
+	if (raw > 251) {
+		add_failure(cta,
+			    "%s: %s latency byte is %u, but the ceil supported by spec is 251.",
+			    block_name, type, raw);
+		return 0;
+	}
+
+	return 2 * (raw - 1);
+}
+
+static bool
+parse_vendor_hdmi_block(struct di_edid_cta *cta,
+			struct di_cta_vendor_hdmi_block_priv *priv,
+			const uint8_t *data, size_t size)
+{
+	const ssize_t offset = -1; /* Spec gives offset relative to header */
+	const char block_name[] = "Vendor-Specific Data Block (HDMI), OUI 00-0C-03";
+	struct di_cta_vendor_hdmi_block *block = &priv->base;
+	size_t len_vic;
+	size_t index;
+	size_t i;
+	uint8_t val;
+
+	if (size < 5) {
+		add_failure(cta, "%s: Empty Data Block", block_name);
+		return false;
+	}
+
+	block->source_phys_addr = (uint16_t)((uint16_t)data[4 + offset] << 8 | data[5 + offset]);
+
+	if (size < 6)
+		return true;
+
+	block->supports_ai = has_bit(data[6 + offset], 7);
+	block->supports_dc_48bit = has_bit(data[6 + offset], 6);
+	block->supports_dc_36bit = has_bit(data[6 + offset], 5);
+	block->supports_dc_30bit = has_bit(data[6 + offset], 4);
+	block->supports_dc_y444 = has_bit(data[6 + offset], 3);
+	if (get_bit_range(data[6 + offset], 2, 1) != 0)
+		add_failure(cta, "%s: Bits 2 and 1 of byte 6 are reserved.", block_name);
+	block->supports_dvi_dual = has_bit(data[6 + offset], 0);
+
+	if (size < 7)
+		return true;
+
+	block->max_tmds_clock = data[7 + offset] * 5;
+
+	if (size < 8)
+		return true;
+
+	block->supports_content_game = has_bit(data[8 + offset], 3);
+	block->supports_content_cinema = has_bit(data[8 + offset], 2);
+	block->supports_content_photo = has_bit(data[8 + offset], 1);
+	block->supports_content_graphics = has_bit(data[8 + offset], 0);
+
+	block->has_latency = has_bit(data[8 + offset], 7);
+	block->has_interlaced_latency = has_bit(data[8 + offset], 6);
+	/* Bit 5 is reserved on older HDMI spec versions but appears as the
+	 * HDMI_Video_present flag on newer ones. This flag is a bit useless,
+	 * because it tells us if extended video details are provided, but the
+	 * blob size itself already gives us this info and this approach works
+	 * for all versions. Let's ignore bit 5. */
+	if (has_bit(data[8 + offset], 4))
+		add_failure(cta, "%s: Bit 4 of byte 8 is reserved.", block_name);
+
+	if (block->has_interlaced_latency && !block->has_latency) {
+		add_failure(cta,
+			    "%s: Interlaced Latency support flag set, but Latency support flag is not",
+			    block_name);
+		return false;
+	}
+
+	/* The next features from the block do not have fixed position, so we
+	 * need to iterate simply incrementing the index. The next is byte 9. */
+	index = (size_t) (9 + offset);
+
+	if (block->has_latency) {
+		if (size <= index + 1) { /* we need 2 bytes */
+			add_failure(cta,
+				    "%s: Latency support flag set, but bytes are missing",
+				    block_name);
+			return false;
+		}
+
+		val = data[index++];
+		block->supports_progressive_video = (val != 255);
+		block->progressive_video_latency =
+			hdmi_latency_from_raw(cta, block_name, "Video", val);
+
+		val = data[index++];
+		block->supports_progressive_audio = (val != 255);
+		block->progressive_audio_latency =
+			hdmi_latency_from_raw(cta, block_name, "Audio", val);
+	}
+
+	if (block->has_interlaced_latency) {
+		if (size <= index + 1) { /* we need 2 bytes */
+			add_failure(cta,
+				    "%s: Interlaced Latency support flag set, but bytes are missing",
+				    block_name);
+			return false;
+		}
+
+		val = data[index++];
+		block->supports_interlaced_video = (val != 255);
+		block->interlaced_video_latency =
+			hdmi_latency_from_raw(cta, block_name, "Interlaced Video", val);
+
+		val = data[index++];
+		block->supports_interlaced_audio = (val != 255);
+		block->interlaced_audio_latency =
+			hdmi_latency_from_raw(cta, block_name, "Interlaced Audio", val);
+	}
+
+	if (size <= index)
+		return true;
+
+	/* Skip a byte, it should only be used when we decode HDMI 3D VIC */
+	index++;
+
+	if (size <= index)
+		return true;
+
+	len_vic = get_bit_range(data[index++], 7, 5);
+	if (len_vic == 0) {
+		add_failure(cta,
+			    "%s: Extended Video Details flag but HDMI VIC list size 0",
+			    block_name);
+		return false;
+	}
+
+	if (size <= index + len_vic - 1) {
+		add_failure(cta,
+			    "%s: HDMI VIC list size %u does not fit block of size %u",
+			    block_name, len_vic, size);
+		len_vic = size - index;
+	}
+
+	priv->vics = calloc(len_vic, sizeof(*priv->vics));
+	if (!priv->vics)
+		return false;
+
+	for (i = 0; i < len_vic; i++) {
+		val = data[index++];
+		if (val < 1 || val > 4) {
+			add_failure(cta,
+				    "%s: HDMI VIC %d is invalid", block_name, val);
+			continue;
+		}
+		priv->vics[block->vics_len++] = val;
+	}
+	block->vics = priv->vics;
+
+	/* TODO: parse HDMI 3D VIC */
+
 	return true;
 }
 
 static bool
+parse_hdmi_scds(struct di_edid_cta *cta, struct di_cta_hdmi_scds *scds,
+		struct di_cta_hdmi_dsc *dsc, const uint8_t *data, size_t size,
+		const char *block_name)
+{
+	const ssize_t offset = -1; /* Spec gives offset relative to header */
+	uint8_t max_frl_rate;
+	uint8_t max_slices;
+	size_t i;
+
+	if (size < 7) {
+		add_failure(cta, "%s: Empty Data Block", block_name);
+		return false;
+	}
+
+	scds->version = data[4 + offset];
+	if (scds->version != 1) {
+		add_failure(cta, "%s: Unsupported version %d.", block_name, scds->version);
+		return false;
+	}
+
+	scds->max_tmds_char_rate_mhz = 5 * data[5 + offset];
+	if (scds->max_tmds_char_rate_mhz != 0 && scds->max_tmds_char_rate_mhz <= 340)
+		add_failure(cta, "%s: Max TMDS rate is != 0 and <= 340.", block_name);
+
+	scds->supports_3d_osd_disparity = has_bit(data[6 + offset], 0);
+	scds->supports_3d_dual_view = has_bit(data[6 + offset], 1);
+	scds->supports_3d_independent_view = has_bit(data[6 + offset], 2);
+	scds->supports_lte_340mcsc_scramble = has_bit(data[6 + offset], 3);
+	scds->supports_ccbpci = has_bit(data[6 + offset], 4);
+	scds->supports_cable_status = has_bit(data[6 + offset], 5);
+	scds->supports_scdc_read_request = has_bit(data[6 + offset], 6);
+	scds->supports_scdc = has_bit(data[6 + offset], 7);
+	scds->supports_dc_30bit_420 = has_bit(data[7 + offset], 0);
+	scds->supports_dc_36bit_420 = has_bit(data[7 + offset], 1);
+	scds->supports_dc_48bit_420 = has_bit(data[7 + offset], 2);
+	scds->supports_uhd_vic = has_bit(data[7 + offset], 3);
+
+	max_frl_rate = get_bit_range(data[7 + offset], 7, 4);
+	switch (max_frl_rate) {
+	case DI_CTA_HDMI_FRL_UNSUPPORTED:
+	case DI_CTA_HDMI_FRL_3GBPS_3LANES:
+	case DI_CTA_HDMI_FRL_6GBPS_3LANES:
+	case DI_CTA_HDMI_FRL_6GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_8GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_10GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_12GBPS_4LANES:
+		scds->max_frl_rate = max_frl_rate;
+		break;
+	default:
+		add_failure(cta, "%s: Unknown Max Fixed Rate Link (0x%02x).",
+			    block_name, max_frl_rate);
+		break;
+	}
+
+	if (max_frl_rate == DI_CTA_HDMI_FRL_3GBPS_3LANES &&
+	    scds->max_tmds_char_rate_mhz < 300) {
+		add_failure(cta, "%s: Max Fixed Rate Link is 1, but Max TMDS rate < 300.",
+			    block_name);
+	}
+	if (max_frl_rate >= DI_CTA_HDMI_FRL_6GBPS_3LANES &&
+	    scds->max_tmds_char_rate_mhz != 600) {
+		add_failure(cta, "%s: Max Fixed Rate Link is >= 2, but Max TMDS rate != 600.",
+			    block_name);
+	}
+
+	if (size < 8)
+		return true;
+
+	scds->supports_fapa_start_location = has_bit(data[8 + offset], 0);
+	scds->supports_allm = has_bit(data[8 + offset], 1);
+	scds->supports_fva = has_bit(data[8 + offset], 2);
+	scds->supports_neg_mvrr = has_bit(data[8 + offset], 3);
+	scds->supports_cinema_vrr = has_bit(data[8 + offset], 4);
+	if (scds->supports_cinema_vrr)
+		add_failure(cta, "%s: CinemaVRR is deprecated and must be cleared.", block_name);
+	scds->m_delta = has_bit(data[8 + offset], 5);
+	scds->supports_qms = has_bit(data[8 + offset], 6);
+	scds->supports_fapa_end_extended = has_bit(data[8 + offset], 7);
+
+	if (size < 10)
+		return true;
+
+	scds->vrr_min_hz = get_bit_range(data[9 + offset], 5, 0);
+	scds->vrr_max_hz = (get_bit_range(data[9 + offset], 7, 6) << 8) | data[10 + offset];
+
+	if (scds->vrr_min_hz > 48)
+		add_failure(cta, "%s: VRRmin > 48.", block_name);
+	if (scds->vrr_min_hz == 0 && scds->vrr_max_hz != 0)
+		add_failure(cta, "%s: VRRmin == 0, but VRRmax isn't.", block_name);
+	if (scds->vrr_max_hz < 100)
+		add_failure(cta, "%s: VRRmax < 100.", block_name);
+
+	if (size < 13)
+		return true;
+
+	dsc->supports_10bpc = has_bit(data[11 + offset], 0);
+	dsc->supports_12bpc = has_bit(data[11 + offset], 1);
+	dsc->supports_all_bpc = has_bit(data[11 + offset], 3);
+
+	scds->qms_tfr_min = has_bit(data[11 + offset], 4);
+	scds->qms_tfr_max = has_bit(data[11 + offset], 5);
+
+	if (scds->qms_tfr_min && !scds->supports_qms)
+		add_failure(cta, "%s: QMS_TFR_min is set but QMS is not.", block_name);
+	if (scds->qms_tfr_max && !scds->supports_qms)
+		add_failure(cta, "%s: QMS_TFR_max is set but QMS is not.", block_name);
+
+	dsc->supports_native_420 = has_bit(data[11 + offset], 6);
+	if (has_bit(data[11 + offset], 2))
+		add_failure(cta, "%s: DSC_16bpc bit is reserved.", block_name);
+	if (get_bit_range(data[11 + offset], 5, 4) != 0)
+		add_failure(cta, "%s: Bits 4 and 5 of byte 11 are reserved.", block_name);
+
+	max_slices = get_bit_range(data[12 + offset], 3, 0);
+	switch (max_slices) {
+	case DI_CTA_HDMI_DSC_MAX_SLICES_UNSUPPORTED:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_1_340MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_2_340MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_4_340MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_8_340MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_8_400MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_12_400MHZ:
+	case DI_CTA_HDMI_DSC_MAX_SLICES_16_400MHZ:
+		dsc->max_slices = max_slices;
+		break;
+	default:
+		add_failure(cta, "%s: Unknown DSC Max Slices (0x%02x).",
+			    block_name, max_slices);
+		break;
+	}
+
+	max_frl_rate = get_bit_range(data[12 + offset], 7, 4);
+	switch (max_frl_rate) {
+	case DI_CTA_HDMI_FRL_UNSUPPORTED:
+	case DI_CTA_HDMI_FRL_3GBPS_3LANES:
+	case DI_CTA_HDMI_FRL_6GBPS_3LANES:
+	case DI_CTA_HDMI_FRL_6GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_8GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_10GBPS_4LANES:
+	case DI_CTA_HDMI_FRL_12GBPS_4LANES:
+		dsc->max_frl_rate = max_frl_rate;
+		break;
+	default:
+		add_failure(cta, "%s: Unknown Max Fixed Rate Link (0x%02x).",
+			    block_name, max_frl_rate);
+		break;
+	}
+
+	dsc->max_total_chunk_bytes = 1024 * (1 + get_bit_range(data[13 + offset], 5, 0));
+	if (get_bit_range(data[13 + offset], 7, 6) != 0)
+		add_failure(cta, "%s: Bits 6 and 7 of byte 13 are reserved.", block_name);
+
+	if (has_bit(data[11 + offset], 7))
+		scds->dsc = dsc;
+	else if (data[11 + offset] != 0 || data[12 + offset] != 0 || data[13 + offset] != 0) {
+		add_failure(cta, "%s: DSC_1p2 is unset but DSC bits are not zero.", block_name);
+	}
+
+	for (i = 13; i < size; i++) {
+		if (data[i] != 0)
+			add_failure(cta, "%s: Byte %d is reserved.", block_name);
+	}
+
+	return true;
+}
+
+static bool
+parse_vendor_hdmi_forum_block(struct di_edid_cta *cta,
+			      struct di_cta_vendor_hdmi_forum_block_priv *priv,
+			      const uint8_t *data, size_t size)
+{
+	struct di_cta_vendor_hdmi_forum_block *block = &priv->base;
+	struct di_cta_hdmi_scds *scds = &block->scds;
+	struct di_cta_hdmi_dsc *dsc = &priv->dsc;
+	const char *block_name;
+
+	block_name = "Vendor-Specific Data Block (HDMI Forum), OUI C4-5D-D8";
+
+	return parse_hdmi_scds(cta, scds, dsc, data, size, block_name);
+}
+
+static bool
+parse_hdmi_forum_sink_cap(struct di_edid_cta *cta,
+			  struct di_cta_hdmi_forum_sink_cap_priv *priv,
+			  const uint8_t *data, size_t size)
+{
+	struct di_cta_hdmi_forum_sink_cap *block = &priv->base;
+	struct di_cta_hdmi_scds *scds = &block->scds;
+	struct di_cta_hdmi_dsc *dsc = &priv->dsc;
+	const char *block_name;
+
+	block_name = "HDMI Forum Sink Capability Data Block";
+
+	return parse_hdmi_scds(cta, scds, dsc, data, size, block_name);
+}
+
+static bool
 parse_ycbcr420_block(struct di_edid_cta *cta,
-		     struct di_cta_video_block *ycbcr420,
+		     struct di_cta_ycbcr420_video_block_priv *ycbcr420,
 		     const uint8_t *data, size_t size)
 {
-	size_t i;
+	uint8_t i;
 	struct di_cta_svd *svd;
 
 	if (size == 0)
 		add_failure(cta, "YCbCr 4:2:0 Video Data Block: Empty Data Block");
 
+	assert(size < (1 << 8));
+
 	for (i = 0; i < size; i++) {
-		svd = parse_svd(cta, data[i], "YCbCr 4:2:0 Video Data Block");
+		svd = parse_svd(cta, data[i], i, "YCbCr 4:2:0 Video Data Block");
 		if (!svd)
 			continue;
 		assert(ycbcr420->svds_len < EDID_CTA_MAX_VIDEO_BLOCK_ENTRIES);
 		ycbcr420->svds[ycbcr420->svds_len++] = svd;
 	}
 
+	ycbcr420->base.svds = (const struct di_cta_svd *const *)ycbcr420->svds;
 	return true;
 }
 
@@ -228,7 +624,7 @@ parse_sad_format(struct di_edid_cta *cta, uint8_t code, uint8_t code_ext,
 }
 
 static bool
-parse_sad(struct di_edid_cta *cta, struct di_cta_audio_block *audio,
+parse_sad(struct di_edid_cta *cta, struct di_cta_audio_block_priv *audio,
 	  const uint8_t data[static CTA_SAD_SIZE])
 {
 	enum di_cta_audio_format format;
@@ -505,7 +901,7 @@ parse_sad(struct di_edid_cta *cta, struct di_cta_audio_block *audio,
 }
 
 static bool
-parse_audio_block(struct di_edid_cta *cta, struct di_cta_audio_block *audio,
+parse_audio_block(struct di_edid_cta *cta, struct di_cta_audio_block_priv *audio,
 		  const uint8_t *data, size_t size)
 {
 	size_t i;
@@ -518,6 +914,7 @@ parse_audio_block(struct di_edid_cta *cta, struct di_cta_audio_block *audio,
 			return false;
 	}
 
+	audio->audio.sads = (const struct di_cta_sad *const *) audio->sads;
 	return true;
 }
 
@@ -620,42 +1017,42 @@ parse_video_cap_block(struct di_edid_cta *cta,
 }
 
 static bool
-check_vesa_dddb_num_channels(enum di_cta_vesa_dddb_interface_type interface,
+check_vesa_display_device_num_channels(enum di_cta_vesa_display_device_interface_type interface,
 			     uint8_t num_channels)
 {
 	switch (interface) {
-	case DI_CTA_VESA_DDDB_INTERFACE_VGA:
-	case DI_CTA_VESA_DDDB_INTERFACE_NAVI_V:
-	case DI_CTA_VESA_DDDB_INTERFACE_NAVI_D:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_VGA:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_V:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_D:
 		return num_channels == 0;
-	case DI_CTA_VESA_DDDB_INTERFACE_LVDS:
-	case DI_CTA_VESA_DDDB_INTERFACE_RSDS:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_LVDS:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_RSDS:
 		return true;
-	case DI_CTA_VESA_DDDB_INTERFACE_DVI_D:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_D:
 		return num_channels == 1 || num_channels == 2;
-	case DI_CTA_VESA_DDDB_INTERFACE_DVI_I_ANALOG:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_ANALOG:
 		return num_channels == 0;
-	case DI_CTA_VESA_DDDB_INTERFACE_DVI_I_DIGITAL:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_DIGITAL:
 		return num_channels == 1 || num_channels == 2;
-	case DI_CTA_VESA_DDDB_INTERFACE_HDMI_A:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_A:
 		return num_channels == 1;
-	case DI_CTA_VESA_DDDB_INTERFACE_HDMI_B:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_B:
 		return num_channels == 2;
-	case DI_CTA_VESA_DDDB_INTERFACE_MDDI:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_MDDI:
 		return num_channels == 1 || num_channels == 2;
-	case DI_CTA_VESA_DDDB_INTERFACE_DISPLAYPORT:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DISPLAYPORT:
 		return num_channels == 1 || num_channels == 2 || num_channels == 4;
-	case DI_CTA_VESA_DDDB_INTERFACE_IEEE_1394:
-	case DI_CTA_VESA_DDDB_INTERFACE_M1_ANALOG:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_IEEE_1394:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_ANALOG:
 		return num_channels == 0;
-	case DI_CTA_VESA_DDDB_INTERFACE_M1_DIGITAL:
+	case DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_DIGITAL:
 		return num_channels == 1 || num_channels == 2;
 	}
 	abort(); /* unreachable */
 }
 
 static void
-parse_vesa_dddb_additional_primary_chromaticity(struct di_cta_vesa_dddb_additional_primary_chromaticity *coords,
+parse_vesa_display_device_additional_primary_chromaticity(struct di_cta_vesa_display_device_additional_primary_chromaticity *coords,
 						uint8_t low,
 						const uint8_t high[static 2])
 {
@@ -664,14 +1061,14 @@ parse_vesa_dddb_additional_primary_chromaticity(struct di_cta_vesa_dddb_addition
 	raw_x = (uint16_t) ((high[0] << 2) | get_bit_range(low, 3, 2));
 	raw_y = (uint16_t) ((high[1] << 2) | get_bit_range(low, 1, 0));
 
-	*coords = (struct di_cta_vesa_dddb_additional_primary_chromaticity) {
+	*coords = (struct di_cta_vesa_display_device_additional_primary_chromaticity) {
 		.x = (float) raw_x / 1024,
 		.y = (float) raw_y / 1024,
 	};
 }
 
 static bool
-parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
+parse_vesa_display_device(struct di_edid_cta *cta, struct di_cta_vesa_display_device_block *dddb,
 		const uint8_t *data, size_t size)
 {
 	const size_t offset = 2; /* CTA block header */
@@ -691,13 +1088,13 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 		 * type. */
 		switch (num_channels) {
 		case 0x0:
-			dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_VGA;
+			dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_VGA;
 			break;
 		case 0x1:
-			dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_NAVI_V;
+			dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_V;
 			break;
 		case 0x2:
-			dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_NAVI_D;
+			dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_NAVI_D;
 			break;
 		default:
 			add_failure(cta,
@@ -708,40 +1105,40 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 		num_channels = 0;
 		break;
 	case 0x1:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_LVDS;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_LVDS;
 		break;
 	case 0x2:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_RSDS;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_RSDS;
 		break;
 	case 0x3:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_DVI_D;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_D;
 		break;
 	case 0x4:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_DVI_I_ANALOG;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_ANALOG;
 		break;
 	case 0x5:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_DVI_I_DIGITAL;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DVI_I_DIGITAL;
 		break;
 	case 0x6:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_HDMI_A;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_A;
 		break;
 	case 0x7:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_HDMI_B;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_HDMI_B;
 		break;
 	case 0x8:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_MDDI;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_MDDI;
 		break;
 	case 0x9:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_DISPLAYPORT;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_DISPLAYPORT;
 		break;
 	case 0xA:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_IEEE_1394;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_IEEE_1394;
 		break;
 	case 0xB:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_M1_ANALOG;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_ANALOG;
 		break;
 	case 0xC:
-		dddb->interface_type = DI_CTA_VESA_DDDB_INTERFACE_M1_DIGITAL;
+		dddb->interface_type = DI_CTA_VESA_DISPLAY_DEVICE_INTERFACE_M1_DIGITAL;
 		break;
 	default:
 		add_failure(cta,
@@ -750,7 +1147,7 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 		return false;
 	}
 
-	if (check_vesa_dddb_num_channels(dddb->interface_type, num_channels))
+	if (check_vesa_display_device_num_channels(dddb->interface_type, num_channels))
 		dddb->num_channels = num_channels;
 	else
 		add_failure(cta,
@@ -762,10 +1159,10 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 
 	content_protection = data[0x04 - offset];
 	switch (content_protection) {
-	case DI_CTA_VESA_DDDB_CONTENT_PROTECTION_NONE:
-	case DI_CTA_VESA_DDDB_CONTENT_PROTECTION_HDCP:
-	case DI_CTA_VESA_DDDB_CONTENT_PROTECTION_DTCP:
-	case DI_CTA_VESA_DDDB_CONTENT_PROTECTION_DPCP:
+	case DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_NONE:
+	case DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_HDCP:
+	case DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_DTCP:
+	case DI_CTA_VESA_DISPLAY_DEVICE_CONTENT_PROTECTION_DPCP:
 		dddb->content_protection = content_protection;
 		break;
 	default:
@@ -801,19 +1198,19 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 
 	subpixel_layout = data[0x0D - offset];
 	switch (subpixel_layout) {
-	case DI_CTA_VESA_DDDB_SUBPIXEL_UNDEFINED:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_RGB_VERT:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_RGB_HORIZ:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_EDID_CHROM_VERT:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_EDID_CHROM_HORIZ:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_RGGB:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_GBRG:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_DELTA_RGB:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_MOSAIC:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_QUAD_ANY:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_FIVE:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_SIX:
-	case DI_CTA_VESA_DDDB_SUBPIXEL_CLAIRVOYANTE_PENTILE:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_UNDEFINED:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_VERT:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_RGB_HORIZ:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_EDID_CHROM_VERT:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_EDID_CHROM_HORIZ:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_RGGB:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_GBRG:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_DELTA_RGB:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_MOSAIC:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_QUAD_ANY:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_FIVE:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_SIX:
+	case DI_CTA_VESA_DISPLAY_DEVICE_SUBPIXEL_CLAIRVOYANTE_PENTILE:
 		dddb->subpixel_layout = subpixel_layout;
 		break;
 	default:
@@ -851,13 +1248,13 @@ parse_vesa_dddb(struct di_edid_cta *cta, struct di_cta_vesa_dddb *dddb,
 	dddb->bit_depth_display = get_bit_range(data[0x15 - offset], 3, 0) + 1;
 
 	dddb->additional_primary_chromaticities_len = get_bit_range(data[0x17 - offset], 1, 0);
-	parse_vesa_dddb_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[0],
+	parse_vesa_display_device_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[0],
 							get_bit_range(data[0x16 - offset], 7, 4),
 							&data[0x18 - offset]);
-	parse_vesa_dddb_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[1],
+	parse_vesa_display_device_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[1],
 							get_bit_range(data[0x16 - offset], 3, 0),
 							&data[0x1A - offset]);
-	parse_vesa_dddb_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[2],
+	parse_vesa_display_device_additional_primary_chromaticity(&dddb->additional_primary_chromaticities[2],
 							get_bit_range(data[0x17 - offset], 7, 4),
 							&data[0x1C - offset]);
 	if (get_bit_range(data[0x17 - offset], 3, 2) != 0)
@@ -967,11 +1364,11 @@ parse_hdr_dynamic_metadata_block(struct di_edid_cta *cta,
 				 const uint8_t *data, size_t size)
 {
 	struct di_cta_hdr_dynamic_metadata_block *base;
-	struct di_cta_hdr_dynamic_metadata_block_type1 *type1;
-	struct di_cta_hdr_dynamic_metadata_block_type2 *type2;
-	struct di_cta_hdr_dynamic_metadata_block_type3 *type3;
-	struct di_cta_hdr_dynamic_metadata_block_type4 *type4;
-	struct di_cta_hdr_dynamic_metadata_block_type256 *type256;
+	struct di_cta_hdr_dynamic_metadata_type1 *type1;
+	struct di_cta_hdr_dynamic_metadata_type2 *type2;
+	struct di_cta_hdr_dynamic_metadata_type3 *type3;
+	struct di_cta_hdr_dynamic_metadata_type4 *type4;
+	struct di_cta_hdr_dynamic_metadata_type256 *type256;
 	size_t length;
 	int type;
 
@@ -1077,7 +1474,7 @@ parse_hdr_dynamic_metadata_block(struct di_edid_cta *cta,
 
 static bool
 parse_vesa_transfer_characteristics_block(struct di_edid_cta *cta,
-					  struct di_cta_vesa_transfer_characteristics *tf,
+					  struct di_cta_vesa_transfer_characteristics_block *tf,
 					  const uint8_t *data, size_t size)
 {
 	size_t i;
@@ -1100,7 +1497,7 @@ parse_vesa_transfer_characteristics_block(struct di_edid_cta *cta,
 
 static bool
 parse_video_format_pref_block(struct di_edid_cta *cta,
-			      struct di_cta_video_format_pref_block *vfpdb,
+			      struct di_cta_video_format_pref_priv *vfpdb,
 			      const uint8_t *data, size_t size)
 {
 	struct di_cta_svr *svr;
@@ -1144,13 +1541,14 @@ parse_video_format_pref_block(struct di_edid_cta *cta,
 		vfpdb->svrs[vfpdb->svrs_len++] = svr;
 	}
 
+	vfpdb->base.svrs = (const struct di_cta_svr *const *)vfpdb->svrs;
 	return true;
 }
 
 
 static void
 parse_ycbcr420_cap_map(struct di_edid_cta *cta,
-		       struct di_cta_ycbcr420_cap_map *ycbcr420_cap_map,
+		       struct di_cta_ycbcr420_cap_map_block *ycbcr420_cap_map,
 		       const uint8_t *data, size_t size)
 {
 	if (size == 0) {
@@ -1375,8 +1773,8 @@ parse_infoframe_block(struct di_edid_cta *cta,
 		return false;
 	}
 
-	ifb->block.num_simultaneous_vsifs = data[1] + 1;
-	ifb->block.infoframes = (const struct di_cta_infoframe_descriptor *const *)ifb->infoframes;
+	ifb->base.num_simultaneous_vsifs = data[1] + 1;
+	ifb->base.infoframes = (const struct di_cta_infoframe_descriptor *const *)ifb->infoframes;
 
 	index = get_bit_range(data[0], 7, 5) + 2;
 	if (get_bit_range(data[0], 4, 0) != 0)
@@ -1430,7 +1828,7 @@ decode_coord(unsigned char x)
 
 static bool
 parse_room_config_block(struct di_edid_cta *cta,
-			struct di_cta_room_configuration *rc,
+			struct di_cta_room_configuration_block *rc,
 			const uint8_t *data, size_t size)
 {
 	bool has_display_coords;
@@ -1497,10 +1895,10 @@ parse_room_config_block(struct di_edid_cta *cta,
 
 static bool
 parse_speaker_location_block(struct di_edid_cta *cta,
-			     struct di_cta_speaker_location_block *sldb,
+			     struct di_cta_speaker_location_priv *sldb,
 			     const uint8_t *data, size_t size)
 {
-	struct di_cta_speaker_locations speaker_loc, *slp;
+	struct di_cta_speaker_location_descriptor speaker_loc, *slp;
 
 	if (size < 2) {
 		add_failure(cta, "Speaker Location Data Block: Empty Data Block with length %u.",
@@ -1542,12 +1940,14 @@ parse_speaker_location_block(struct di_edid_cta *cta,
 		sldb->locations[sldb->locations_len++] = slp;
 	}
 
+	sldb->base.locations =
+		(const struct di_cta_speaker_location_descriptor *const *)sldb->locations;
 	return true;
 }
 
 static bool
 parse_did_type_vii_timing(struct di_edid_cta *cta,
-			  struct di_displayid_type_i_ii_vii_timing *t,
+			  struct di_cta_type_vii_timing_priv *t,
 			  const uint8_t *data, size_t size)
 {
 	uint8_t revision;
@@ -1584,10 +1984,313 @@ parse_did_type_vii_timing(struct di_edid_cta *cta,
 	data += 1;
 	size -= 1;
 
-	if (!_di_displayid_parse_type_1_7_timing(t, cta->logger,
+	if (!_di_displayid_parse_type_1_7_timing(&t->timing, cta->logger,
 						 "DisplayID Type VII Video Timing Data Block",
 						 data, true))
 		return false;
+
+	t->base.timing = &t->timing;
+	return true;
+}
+
+static int
+peak_lum_index_to_nits(int index)
+{
+	switch (index) {
+	case 1:
+		return 200;
+	case 2:
+		return 300;
+	case 3:
+		return 400;
+	case 4:
+		return 500;
+	case 5:
+		return 600;
+	case 6:
+		return 800;
+	case 7:
+		return 1000;
+	case 8:
+		return 1200;
+	case 9:
+		return 1500;
+	case 10:
+		return 2000;
+	case 11:
+		return 2500;
+	case 12:
+		return 3000;
+	case 13:
+		return 4000;
+	case 14:
+		return 6000;
+	case 15:
+		return 8000;
+	}
+
+	return 0;
+}
+
+static int
+ff_peak_lum_index_to_nits(int index, int peak_lum)
+{
+	float mult;
+
+	/**
+	 * Full Frame Peak Luminance index maps to a certain percentage of the
+	 * Peak Luminance.
+	 */
+
+	if (peak_lum == 0)
+		return 0;
+
+	switch (index) {
+	case 0:
+		mult = 0.1f;
+		break;
+	case 1:
+		mult = 0.2f;
+		break;
+	case 2:
+		mult = 0.4f;
+		break;
+	case 3:
+		mult = 0.8f;
+		break;
+	default:
+		mult = 0.0f;
+		break;
+	}
+
+	return (int)roundf((float)peak_lum * mult);
+}
+
+static bool
+parse_hdr10plus_block(struct di_edid_cta *cta,
+		      struct di_cta_hdr10plus_block *block,
+		      const uint8_t *data, size_t size)
+{
+	int peak_lum_index, ff_peak_lum_index;
+
+	if (size < 1) {
+		add_failure(cta, "Vendor-Specific Video Data Block (HDR10+), OUI 90-84-8B: "
+				 "Empty Data Block with length %u.",
+			    size);
+		return false;
+	}
+
+	block->version = get_bit_range(data[0], 1, 0);
+	if (block->version != 1) {
+		add_failure(cta, "Vendor-Specific Video Data Block (HDR10+), OUI 90-84-8B: "
+				 "We were expecting application version 1, but got %d.",
+			    block->version);
+		return false;
+	}
+
+	/* Index 0 is reserved and > 15 invalid (but 4 bits goes up to 15). */
+	peak_lum_index = get_bit_range(data[0], 7, 4);
+	if (peak_lum_index == 0) {
+		add_failure(cta, "Vendor-Specific Video Data Block (HDR10+), OUI 90-84-8B: "
+				 "Peak luminance index 0 is reserved.");
+	}
+	block->peak_lum = peak_lum_index_to_nits(peak_lum_index);
+
+	/* Index > 3 is invalid, but 2 bits goes up to 3 so no need to check. */
+	ff_peak_lum_index = get_bit_range(data[0], 3, 2);
+	block->ff_peak_lum = ff_peak_lum_index_to_nits(ff_peak_lum_index,
+						       block->peak_lum);
+
+	return true;
+}
+
+static bool
+parse_dolby_video_block(struct di_edid_cta *cta,
+			 struct di_cta_dolby_video_block_priv *dv_priv,
+			 const uint8_t *data, size_t size)
+{
+	struct di_cta_dolby_video_block *dv = &dv_priv->base;
+	struct di_cta_dolby_video_block_v0 *v0 = &dv_priv->v0;
+	struct di_cta_dolby_video_block_v1 *v1 = &dv_priv->v1;
+	struct di_cta_dolby_video_block_v2 *v2 = &dv_priv->v2;
+	int version;
+
+	if (size < 1) {
+		add_failure(cta, "Vendor-Specific Video Data Block (Dolby), OUI 00-D0-46: "
+				 "Empty Data Block with length %u.",
+			    size);
+		return false;
+	}
+	version = get_bit_range(data[0], 7, 5);
+
+	if (version == 0) {
+		dv->version = DI_CTA_DOLBY_VIDEO_VERSION0;
+		dv->v0 = v0;
+
+		if (size < 17) {
+			add_failure(cta, "Vendor-Specific Video Data Block (Dolby), OUI 00-D0-46: "
+					 "Expected length of 17 for Version 0, but got length %u.",
+				    size);
+			return false;
+		}
+
+		v0->global_dimming = has_bit(data[0], 2);
+		v0->supports_2160p60 = has_bit(data[0], 1);
+		v0->yuv422_12bit = has_bit(data[0], 0);
+
+		/* TODO unused: get_bit_range(data[0], 4, 3) */
+
+		v0->dynamic_metadata_version_major = get_bit_range(data[16], 7, 4);
+		v0->dynamic_metadata_version_minor = get_bit_range(data[16], 3, 0);
+
+		v0->target_pq_12b_level_min = data[14] << 4 | get_bit_range(data[13], 7, 4);
+		v0->target_pq_12b_level_max = data[15] << 4 | get_bit_range(data[13], 3, 0);
+
+		v0->red_x = ((data[2] << 4) | get_bit_range(data[1], 7, 4)) / 4096.0;
+		v0->red_y = ((data[3] << 4) | get_bit_range(data[1], 3, 0)) / 4096.0;
+		v0->green_x = ((data[5] << 4) | get_bit_range(data[4], 7, 4)) / 4096.0;
+		v0->green_y = ((data[6] << 4) | get_bit_range(data[4], 3, 0)) / 4096.0;
+		v0->blue_x = ((data[8] << 4) | get_bit_range(data[7], 7, 4)) / 4096.0;
+		v0->blue_y = ((data[9] << 4) | get_bit_range(data[7], 3, 0)) / 4096.0;
+		v0->white_x = ((data[11] << 4) | get_bit_range(data[10], 7, 4)) / 4096.0;
+		v0->white_y = ((data[12] << 4) | get_bit_range(data[10], 3, 0)) / 4096.0;
+	} else if (version == 1) {
+		double lm;
+		double xmin, ymin;
+		double xstep, ystep;
+		int steps;
+
+		dv->version = DI_CTA_DOLBY_VIDEO_VERSION1;
+		dv->v1 = v1;
+
+		if (size < 7) {
+			add_failure(cta, "Vendor-Specific Video Data Block (Dolby), OUI 00-D0-46: "
+					 "Expected length of at least 7 for Version 1, "
+					 "but got length %u.",
+				    size);
+			return false;
+		}
+
+		v1->dynamic_metadata_version = get_bit_range(data[0], 4, 2) + 2;
+		v1->supports_2160p60 = has_bit(data[0], 1);
+		v1->yuv422_12bit = has_bit(data[0], 0);
+		v1->global_dimming = has_bit(data[1], 0);
+
+		v1->colorimetry = has_bit(data[2], 0) ?
+					DI_CTA_DOLBY_VIDEO_COLORIMETRY_P3_D65 :
+					DI_CTA_DOLBY_VIDEO_COLORIMETRY_BT_709;
+
+		if (has_bit(data[3], 0))
+			v1->mode_low_latency = true;
+
+		lm = get_bit_range(data[2], 7, 1) / 127.0;
+		v1->target_luminance_min = lm * lm;
+
+		lm = (get_bit_range(data[1], 7, 1) * 50.0) + 100;
+		v1->target_luminance_max = lm;
+
+		if (size >= 10) {
+			v1->unique_primaries = false;
+			v1->red_x = data[4] / 256.0;
+			v1->red_y = data[5] / 256.0;
+			v1->green_x = data[6] / 256.0;
+			v1->green_y = data[7] / 256.0;
+			v1->blue_x = data[8] / 256.0;
+			v1->blue_y = data[9] / 256.0;
+
+			/* TODO unused: get_bit_range(data[3], 7, 1) */
+		} else {
+			v1->unique_primaries = true;
+			xmin = 0.625;
+			xstep = (0.74609375 - xmin) / 31.0;
+			v1->red_x = xmin + xstep * (data[6] >> 3);
+
+			ymin = 0.25;
+			ystep = (0.37109375 - ymin) / 31.0;
+			steps = (get_bit_range(data[6], 2, 0) << 2) |
+				(get_bit_range(data[5], 0, 0) << 1) |
+				get_bit_range(data[4], 0, 0);
+			v1->red_y = ymin + ystep * steps;
+
+			xstep = 0.49609375 / 127.0;
+			v1->green_x = xstep * get_bit_range(data[4], 7, 1);
+
+			ymin = 0.5;
+			ystep = (0.99609375 - ymin) / 127.0;
+			v1->green_y = ymin + ystep * get_bit_range(data[5], 7, 1);
+
+			xmin = 0.125;
+			xstep = (0.15234375 - xmin) / 7.0;
+			v1->blue_x = xmin + xstep * get_bit_range(data[3], 7, 5);
+
+			ymin = 0.03125;
+			ystep = (0.05859375 - ymin) / 7.0;
+			v1->blue_y = ymin + ystep * get_bit_range(data[3], 4, 2);
+
+			/* TODO unused: get_bit_range(data[3], 1, 1) */
+		}
+	} else if (version == 2) {
+		dv->version = DI_CTA_DOLBY_VIDEO_VERSION2;
+		dv->v2 = v2;
+
+		if (size < 7) {
+			add_failure(cta, "Vendor-Specific Video Data Block (Dolby), OUI 00-D0-46: "
+					 "Expected length of at least 7 for Version 2, "
+					 "but got length %u.",
+				    size);
+			return false;
+		}
+
+		v2->dynamic_metadata_version = get_bit_range(data[0], 4, 2) + 2;
+		v2->backlight_control = has_bit(data[0], 1);
+		v2->yuv422_12bit = has_bit(data[0], 0);
+		v2->global_dimming = has_bit(data[1], 2);
+
+		v2->backlight_luminance_min = 25 + get_bit_range(data[1], 1, 0) * 25;
+
+		switch (get_bit_range(data[2], 1, 0)) {
+		case 0:
+			break;
+		case 1:
+			v2->mode_low_latency_hdmi = true;
+			break;
+		case 2:
+			v2->mode_standard = true;
+			break;
+		case 3:
+			v2->mode_standard = true;
+			v2->mode_low_latency_hdmi = true;
+			break;
+		default:
+			abort(); /* unreachable */
+		}
+
+		v2->yuv444 = (uint8_t)(get_bit_range(data[3], 0, 0) << 1) |
+			     get_bit_range(data[4], 0, 0);
+		switch (v2->yuv444) {
+		case DI_CTA_DOLBY_VIDEO_YUV444_NONE:
+		case DI_CTA_DOLBY_VIDEO_YUV444_10_BITS:
+		case DI_CTA_DOLBY_VIDEO_YUV444_12_BITS:
+			break;
+		default:
+			add_failure(cta, "Vendor-Specific Video Data Block (Dolby), OUI 00-D0-46: "
+					 "Reserved YUV444 mode 0x%02x.",
+				    v2->yuv444);
+			return false;
+		}
+
+		v2->target_pq_12b_level_min = 20 * get_bit_range(data[1], 7, 3);
+		v2->target_pq_12b_level_max = 2055 + 65 * get_bit_range(data[2], 7, 3);
+
+		v2->red_x = 0.625 + get_bit_range(data[5], 7, 3) / 256.0;
+		v2->red_y = 0.25 + get_bit_range(data[6], 7, 3) / 256.0;
+
+		v2->green_x = get_bit_range(data[3], 7, 1) / 256.0;
+		v2->green_y = 0.5 + get_bit_range(data[4], 7, 1) / 256.0;
+
+		v2->blue_x = 0.125 + get_bit_range(data[5], 2, 0) / 256.0;
+		v2->blue_y = 0.03125 + get_bit_range(data[6], 2, 0) / 256.0;
+	}
 
 	return true;
 }
@@ -1596,12 +2299,14 @@ static void
 destroy_data_block(struct di_cta_data_block *data_block)
 {
 	size_t i;
-	struct di_cta_video_block *video;
-	struct di_cta_audio_block *audio;
+	struct di_cta_video_block_priv *video;
+	struct di_cta_audio_block_priv *audio;
 	struct di_cta_infoframe_block_priv *infoframe;
-	struct di_cta_speaker_location_block *speaker_location;
-	struct di_cta_video_format_pref_block *vfpdb;
+	struct di_cta_speaker_location_priv *speaker_location;
+	struct di_cta_video_format_pref_priv *vfpdb;
 	struct di_cta_hdmi_audio_block_priv *hdmi_audio;
+	struct di_cta_vendor_hdmi_block_priv *vendor_hdmi;
+	struct di_cta_ycbcr420_video_block_priv *ycbcr420;
 
 	switch (data_block->tag) {
 	case DI_CTA_DATA_BLOCK_VIDEO:
@@ -1609,10 +2314,14 @@ destroy_data_block(struct di_cta_data_block *data_block)
 		for (i = 0; i < video->svds_len; i++)
 			free(video->svds[i]);
 		break;
+	case DI_CTA_DATA_BLOCK_VENDOR_HDMI:
+		vendor_hdmi = &data_block->vendor_hdmi;
+		free(vendor_hdmi->vics);
+		break;
 	case DI_CTA_DATA_BLOCK_YCBCR420:
-		video = &data_block->ycbcr420;
-		for (i = 0; i < video->svds_len; i++)
-			free(video->svds[i]);
+		ycbcr420 = &data_block->ycbcr420;
+		for (i = 0; i < ycbcr420->svds_len; i++)
+			free(ycbcr420->svds[i]);
 		break;
 	case DI_CTA_DATA_BLOCK_AUDIO:
 		audio = &data_block->audio;
@@ -1647,6 +2356,89 @@ destroy_data_block(struct di_cta_data_block *data_block)
 }
 
 static bool
+parse_vendor_specific_video_block(struct di_edid_cta *cta,
+				  enum di_cta_data_block_tag *tag,
+				  struct di_cta_data_block *data_block,
+				  const uint8_t *data, size_t size)
+{
+	uint32_t oui;
+
+	if (size < 3) {
+		add_failure(cta,
+			    "Vendor-Specific Video Data Block: Empty Data Block with length %u.",
+			    size);
+		return false;
+	}
+
+	oui = ((uint32_t)data[2] << 16) | ((uint32_t)data[1] << 8) | data[0];
+
+	data += 3;
+	size -= 3;
+
+	switch (oui) {
+	case IEEE_OUI_DOLBY:
+		*tag = DI_CTA_DATA_BLOCK_DOLBY_VIDEO;
+		if (!parse_dolby_video_block(cta, &data_block->dolby_video,
+					     data, size))
+			goto skip;
+		break;
+	case IEEE_OUI_HDR10PLUS:
+		*tag = DI_CTA_DATA_BLOCK_HDR10PLUS;
+		if (!parse_hdr10plus_block(cta, &data_block->hdr10plus,
+					   data, size))
+			goto skip;
+		break;
+	default:
+		goto skip;
+	}
+
+	return true;
+
+skip:
+	return false;
+}
+
+static bool
+parse_vendor_specific_block(struct di_edid_cta *cta,
+			    enum di_cta_data_block_tag *tag,
+			    struct di_cta_data_block *data_block,
+			    const uint8_t *data, size_t size)
+{
+	uint32_t oui;
+
+	if (size < 3) {
+		add_failure(cta,
+			    "Vendor-Specific Data Block: Empty Data Block with length (%u).",
+			    size);
+		goto skip;
+	}
+
+	oui = ((uint32_t)data[2] << 16) | ((uint32_t)data[1] << 8) | data[0];
+
+	switch (oui) {
+	case IEEE_OUI_HDMI:
+		*tag = DI_CTA_DATA_BLOCK_VENDOR_HDMI;
+		if (!parse_vendor_hdmi_block(cta, &data_block->vendor_hdmi,
+					     data, size))
+			goto skip;
+		break;
+	case IEEE_OUI_HDMI_FORUM:
+		*tag = DI_CTA_DATA_BLOCK_VENDOR_HDMI_FORUM;
+		if (!parse_vendor_hdmi_forum_block(cta, &data_block->vendor_hdmi_forum,
+						   data, size))
+			goto skip;
+		break;
+	default:
+		goto skip;
+	}
+
+	return true;
+
+skip:
+	return false;
+}
+
+static bool
 parse_data_block(struct di_edid_cta *cta, uint8_t raw_tag, const uint8_t *data, size_t size)
 {
 	enum di_cta_data_block_tag tag;
@@ -1669,9 +2461,10 @@ parse_data_block(struct di_edid_cta *cta, uint8_t raw_tag, const uint8_t *data, 
 		if (!parse_video_block(cta, &data_block->video, data, size))
 			goto error;
 		break;
-	case 3:
-		/* Vendor-Specific Data Block */
-		goto skip;
+	case 3: /* Vendor-Specific Data Block */
+		if (!parse_vendor_specific_block(cta, &tag, data_block, data, size))
+			goto skip;
+		break;
 	case 4:
 		tag = DI_CTA_DATA_BLOCK_SPEAKER_ALLOC;
 		if (!parse_speaker_alloc_block(cta, &data_block->speaker_alloc,
@@ -1708,7 +2501,7 @@ parse_data_block(struct di_edid_cta *cta, uint8_t raw_tag, const uint8_t *data, 
 			break;
 		case 2:
 			tag = DI_CTA_DATA_BLOCK_VESA_DISPLAY_DEVICE;
-			if (!parse_vesa_dddb(cta, &data_block->vesa_dddb,
+			if (!parse_vesa_display_device(cta, &data_block->vesa_display_device,
 					     data, size))
 				goto skip;
 			break;
@@ -1802,8 +2595,22 @@ parse_data_block(struct di_edid_cta *cta, uint8_t raw_tag, const uint8_t *data, 
 			break;
 		case 121:
 			tag = DI_CTA_DATA_BLOCK_HDMI_SINK_CAP;
+			/**
+			 * This expects data to include the extended tag. Let's
+			 * get back one byte.
+			 */
+			data -= sizeof(data[0]);
+			size++;
+			if (!parse_hdmi_forum_sink_cap(cta, &data_block->hdmi_sink_cap,
+						       data, size))
+				goto skip;
 			break;
 		case 1: /* Vendor-Specific Video Data Block */
+			if (!parse_vendor_specific_video_block(cta, &tag,
+							       data_block,
+							       data, size))
+				goto skip;
+			break;
 		case 17: /* Vendor-Specific Audio Data Block */
 			goto skip;
 		default:
@@ -1878,9 +2685,15 @@ _di_edid_cta_parse(struct di_edid_cta *cta, const uint8_t *data, size_t size,
 		data_block_size = get_bit_range(data_block_header, 4, 0);
 
 		if (i + 1 + data_block_size > dtd_start) {
+			data_block_size = (uint8_t) (dtd_start - i - 1);
+			if (data_block_size == 0) {
+				add_failure(cta, "Data Block at offset %zu overlaps Detailed Timing "
+						 "Definitions. No room for other blocks, skipping "
+						 "all further Data Blocks.", i);
+				break;
+			}
 			add_failure(cta, "Data Block at offset %zu overlaps Detailed Timing "
-					 "Definitions. Skipping all further Data Blocks.", i);
-			break;
+					 "Definitions. Adjusted its size to attempt parsing.", i);
 		}
 
 		if (!parse_data_block(cta, data_block_tag,
@@ -1898,7 +2711,8 @@ _di_edid_cta_parse(struct di_edid_cta *cta, const uint8_t *data, size_t size,
 
 	for (i = dtd_start; i + EDID_BYTE_DESCRIPTOR_SIZE <= CTA_DTD_END;
 	     i += EDID_BYTE_DESCRIPTOR_SIZE) {
-		if (data[i] == 0)
+		/* First two bytes being zeroed is reserved by spec. */
+		if (data[i] == 0 && data[i + 1] == 0)
 			break;
 
 		detailed_timing_def = _di_edid_parse_detailed_timing_def(&data[i]);
@@ -1961,40 +2775,40 @@ di_cta_data_block_get_tag(const struct di_cta_data_block *block)
 	return block->tag;
 }
 
-const struct di_cta_svd *const *
-di_cta_data_block_get_svds(const struct di_cta_data_block *block)
+const struct di_cta_video_block *
+di_cta_data_block_get_video(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_VIDEO) {
 		return NULL;
 	}
-	return (const struct di_cta_svd *const *) block->video.svds;
+	return &block->video.base;
 }
 
-const struct di_cta_svd *const *
-di_cta_data_block_get_ycbcr420_svds(const struct di_cta_data_block *block)
+const struct di_cta_ycbcr420_video_block *
+di_cta_data_block_get_ycbcr420_video(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_YCBCR420) {
 		return NULL;
 	}
-	return (const struct di_cta_svd *const *) block->ycbcr420.svds;
+	return &block->ycbcr420.base;
 }
 
-const struct di_cta_svr *const *
-di_cta_data_block_get_svrs(const struct di_cta_data_block *block)
+const struct di_cta_video_format_pref_block *
+di_cta_data_block_get_video_format_pref(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_VIDEO_FORMAT_PREF) {
 		return NULL;
 	}
-	return (const struct di_cta_svr *const *) block->video_format_pref.svrs;
+	return &block->video_format_pref.base;
 }
 
-const struct di_cta_sad *const *
-di_cta_data_block_get_sads(const struct di_cta_data_block *block)
+const struct di_cta_audio_block *
+di_cta_data_block_get_audio(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_AUDIO) {
 		return NULL;
 	}
-	return (const struct di_cta_sad *const *) block->audio.sads;
+	return &block->audio.audio;
 }
 
 const struct di_cta_speaker_alloc_block *
@@ -2042,17 +2856,17 @@ di_cta_data_block_get_video_cap(const struct di_cta_data_block *block)
 	return &block->video_cap;
 }
 
-const struct di_cta_vesa_dddb *
-di_cta_data_block_get_vesa_dddb(const struct di_cta_data_block *block)
+const struct di_cta_vesa_display_device_block *
+di_cta_data_block_get_vesa_display_device(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_VESA_DISPLAY_DEVICE) {
 		return NULL;
 	}
-	return &block->vesa_dddb;
+	return &block->vesa_display_device;
 }
 
 bool
-di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map *cap_map,
+di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map_block *cap_map,
 				  size_t svd_index)
 {
 	size_t byte, bit;
@@ -2069,7 +2883,7 @@ di_cta_ycbcr420_cap_map_supported(const struct di_cta_ycbcr420_cap_map *cap_map,
 	return cap_map->svd_bitmap[byte] & (1 << bit);
 }
 
-const struct di_cta_ycbcr420_cap_map *
+const struct di_cta_ycbcr420_cap_map_block *
 di_cta_data_block_get_ycbcr420_cap_map(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_YCBCR420_CAP_MAP) {
@@ -2093,25 +2907,43 @@ di_cta_data_block_get_infoframe(const struct di_cta_data_block *block)
 	if (block->tag != DI_CTA_DATA_BLOCK_INFOFRAME) {
 		return NULL;
 	}
-	return &block->infoframe.block;
+	return &block->infoframe.base;
 }
 
-const struct di_cta_speaker_locations *const *
+const struct di_cta_speaker_location_block *
 di_cta_data_block_get_speaker_locations(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_SPEAKER_LOCATION) {
 		return NULL;
 	}
-	return (const struct di_cta_speaker_locations *const *) block->speaker_location.locations;
+	return &block->speaker_location.base;
 }
 
-const struct di_displayid_type_i_ii_vii_timing *
+const struct di_cta_type_vii_timing_block *
 di_cta_data_block_get_did_type_vii_timing(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_DISPLAYID_VIDEO_TIMING_VII) {
 		return NULL;
 	}
-	return &block->did_vii_timing;
+	return &block->did_vii_timing.base;
+}
+
+const struct di_cta_hdr10plus_block *
+di_cta_data_block_get_hdr10plus(const struct di_cta_data_block *block)
+{
+	if (block->tag != DI_CTA_DATA_BLOCK_HDR10PLUS) {
+		return NULL;
+	}
+	return &block->hdr10plus;
+}
+
+const struct di_cta_dolby_video_block *
+di_cta_data_block_get_dolby_video(const struct di_cta_data_block *block)
+{
+	if (block->tag != DI_CTA_DATA_BLOCK_DOLBY_VIDEO) {
+		return NULL;
+	}
+	return &block->dolby_video.base;
 }
 
 const struct di_edid_detailed_timing_def *const *
@@ -2120,7 +2952,7 @@ di_edid_cta_get_detailed_timing_defs(const struct di_edid_cta *cta)
 	return (const struct di_edid_detailed_timing_def *const *) cta->detailed_timing_defs;
 }
 
-const struct di_cta_vesa_transfer_characteristics *
+const struct di_cta_vesa_transfer_characteristics_block *
 di_cta_data_block_get_vesa_transfer_characteristics(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_VESA_DISPLAY_TRANSFER_CHARACTERISTIC) {
@@ -2129,11 +2961,38 @@ di_cta_data_block_get_vesa_transfer_characteristics(const struct di_cta_data_blo
 	return &block->vesa_transfer_characteristics;
 }
 
-const struct di_cta_room_configuration *
+const struct di_cta_room_configuration_block *
 di_cta_data_block_get_room_configuration(const struct di_cta_data_block *block)
 {
 	if (block->tag != DI_CTA_DATA_BLOCK_ROOM_CONFIG) {
 		return NULL;
 	}
 	return &block->room_config;
+}
+
+const struct di_cta_vendor_hdmi_block *
+di_cta_data_block_get_vendor_hdmi(const struct di_cta_data_block *block)
+{
+	if (block->tag != DI_CTA_DATA_BLOCK_VENDOR_HDMI) {
+		return NULL;
+	}
+	return &block->vendor_hdmi.base;
+}
+
+const struct di_cta_hdmi_forum_sink_cap *
+di_cta_data_block_get_hdmi_sink_cap(const struct di_cta_data_block *block)
+{
+	if (block->tag != DI_CTA_DATA_BLOCK_HDMI_SINK_CAP) {
+		return NULL;
+	}
+	return &block->hdmi_sink_cap.base;
+}
+
+const struct di_cta_vendor_hdmi_forum_block *
+di_cta_data_block_get_vendor_hdmi_forum(const struct di_cta_data_block *block)
+{
+	if (block->tag != DI_CTA_DATA_BLOCK_VENDOR_HDMI_FORUM) {
+		return NULL;
+	}
+	return &block->vendor_hdmi_forum.base;
 }
