@@ -332,17 +332,6 @@ struct di_edid_standard_timing {
 int32_t
 di_edid_standard_timing_get_vert_video(const struct di_edid_standard_timing *t);
 
-/* See <libdisplay-info/dmt.h> */
-struct di_dmt_timing;
-
-/**
- * Get the VESA Display Monitor Timing (DMT), if any.
- *
- * NULL is returned if the standard timing doesn't have a DMT.
- */
-const struct di_dmt_timing *
-di_edid_standard_timing_get_dmt(const struct di_edid_standard_timing *t);
-
 /**
  * Get a list of EDID standard timings.
  *
@@ -663,14 +652,20 @@ const struct di_edid_color_point *const *
 di_edid_display_descriptor_get_color_points(const struct di_edid_display_descriptor *desc);
 
 /**
- * Get a list of established timings III from an EDID display descriptor.
- *
- * The returned array is NULL-terminated.
+ * Established timings III
+ */
+struct di_edid_established_timings_iii {
+	size_t dmt_codes_len;
+	struct di_dmt_code *dmt_codes;
+};
+
+/**
+ * Get the established timings III from an EDID display descriptor.
  *
  * Returns NULL if the display descriptor tag isn't
  * DI_EDID_DISPLAY_DESCRIPTOR_ESTABLISHED_TIMINGS_III.
  */
-const struct di_dmt_timing *const *
+const struct di_edid_established_timings_iii *
 di_edid_display_descriptor_get_established_timings_iii(const struct di_edid_display_descriptor *desc);
 
 /**
@@ -817,9 +812,22 @@ struct di_displayid;
 /**
  * Get a DisplayID extension block.
  *
- * Returns NULL if the extension block tag is not DI_EDID_EXT_DISPLAYID.
+ * Returns NULL if the extension block tag is not DI_EDID_EXT_DISPLAYID or if
+ * the block does not contain a version 1 DisplayID blob.
  */
 const struct di_displayid *
 di_edid_ext_get_displayid(const struct di_edid_ext *ext);
+
+/* See <libdisplay-info/displayid2.h> */
+struct di_displayid2;
+
+/**
+ * Get a DisplayID v2 extension block.
+ *
+ * Returns NULL if the extension block tag is not DI_EDID_EXT_DISPLAYID or if
+ * the block does not contain a version 2 DisplayID blob.
+ */
+const struct di_displayid2 *
+di_edid_ext_get_displayid2(const struct di_edid_ext *ext);
 
 #endif

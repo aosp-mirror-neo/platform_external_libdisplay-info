@@ -4,8 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libdisplay-info/dmt.h>
+
 #include "bits.h"
-#include "dmt.h"
 #include "edid.h"
 #include "log.h"
 
@@ -26,6 +27,9 @@
  * Fixed EDID header, defined in section 3.1.
  */
 static const uint8_t header[] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+
+static void
+destroy_display_descriptor(struct di_edid_display_descriptor *desc);
 
 static void
 add_failure(struct di_edid *edid, const char fmt[], ...)
@@ -805,30 +809,17 @@ static_assert(EDID_MAX_DESCRIPTOR_ESTABLISHED_TIMING_III_COUNT
 	      == sizeof(established_timings_iii) / sizeof(established_timings_iii[0]),
 	      "Invalid number of established timings III in table");
 
-static const struct di_dmt_timing *
-get_dmt_timing(uint8_t dmt_id)
-{
-	size_t i;
-	const struct di_dmt_timing *t;
-
-	for (i = 0; i < _di_dmt_timings_len; i++) {
-		t = &_di_dmt_timings[i];
-		if (t->dmt_id == dmt_id)
-			return t;
-	}
-
-	return NULL;
-}
-
-static void
+static bool
 parse_established_timings_iii_descriptor(struct di_edid *edid,
 					 const uint8_t data[static EDID_BYTE_DESCRIPTOR_SIZE],
-					 struct di_edid_display_descriptor *desc)
+					 struct di_edid_established_timings_iii *timings_iii)
 {
 	size_t i, offset, bit;
 	uint8_t dmt_id;
-	const struct di_dmt_timing *t;
 	bool has_zeroes;
+	struct di_dmt_code dmt_codes[EDID_MAX_DESCRIPTOR_ESTABLISHED_TIMING_III_COUNT];
+	size_t dmt_codes_len = 0;
+	size_t size;
 
 	if (edid->revision < 4)
 		add_failure(edid, "Established timings III: Not allowed for EDID < 1.4.");
@@ -838,12 +829,22 @@ parse_established_timings_iii_descriptor(struct di_edid *edid,
 		offset = 0x06 + i / 8;
 		bit = 7 - i % 8;
 		assert(offset < EDID_BYTE_DESCRIPTOR_SIZE);
-		if (has_bit(data[offset], bit)) {
-			t = get_dmt_timing(dmt_id);
-			assert(t != NULL);
-			desc->established_timings_iii[desc->established_timings_iii_len++] = t;
-		}
+		if (has_bit(data[offset], bit))
+			dmt_codes[dmt_codes_len++] = (struct di_dmt_code) { .code = dmt_id };
 	}
+
+	if (dmt_codes_len == 0) {
+		add_failure(edid, "Established timings III: No DMT codes.");
+		return true;
+	}
+
+	size = dmt_codes_len * sizeof(*dmt_codes);
+	timings_iii->dmt_codes = calloc(1, size);
+	if (!timings_iii->dmt_codes)
+		return false;
+
+	memcpy(timings_iii->dmt_codes, dmt_codes, size);
+	timings_iii->dmt_codes_len = dmt_codes_len;
 
 	has_zeroes = get_bit_range(data[11], 3, 0) == 0;
 	for (i = 12; i < EDID_BYTE_DESCRIPTOR_SIZE; i++) {
@@ -853,6 +854,8 @@ parse_established_timings_iii_descriptor(struct di_edid *edid,
 		add_failure_until(edid, 4,
 				  "Established timings III: Reserved bits must be set to zero.");
 	}
+
+	return true;
 }
 
 static bool
@@ -1029,7 +1032,6 @@ parse_byte_descriptor(struct di_edid *edid,
 {
 	struct di_edid_display_descriptor *desc;
 	struct di_edid_detailed_timing_def_priv *detailed_timing_def;
-	uint8_t tag;
 	char *newline;
 
 	if (data[0] || data[1]) {
@@ -1061,8 +1063,8 @@ parse_byte_descriptor(struct di_edid *edid,
 		return false;
 	}
 
-	tag = data[3];
-	switch (tag) {
+	desc->tag = data[3];
+	switch (desc->tag) {
 	case DI_EDID_DISPLAY_DESCRIPTOR_PRODUCT_SERIAL:
 	case DI_EDID_DISPLAY_DESCRIPTOR_DATA_STRING:
 	case DI_EDID_DISPLAY_DESCRIPTOR_PRODUCT_NAME:
@@ -1076,22 +1078,26 @@ parse_byte_descriptor(struct di_edid *edid,
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_RANGE_LIMITS:
 		if (!parse_display_range_limits(edid, data, &desc->range_limits)) {
-			free(desc);
+			destroy_display_descriptor(desc);
 			return true;
 		}
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_STD_TIMING_IDS:
 		if (!parse_standard_timings_descriptor(edid, data, desc)) {
-			free(desc);
+			destroy_display_descriptor(desc);
 			return false;
 		}
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_ESTABLISHED_TIMINGS_III:
-		parse_established_timings_iii_descriptor(edid, data, desc);
+		if (!parse_established_timings_iii_descriptor(edid, data,
+							      &desc->established_timings_iii)) {
+			destroy_display_descriptor(desc);
+			return false;
+		}
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_COLOR_POINT:
 		if (!parse_color_point_descriptor(edid, data, desc)) {
-			free(desc);
+			destroy_display_descriptor(desc);
 			return false;
 		}
 		break;
@@ -1100,57 +1106,76 @@ parse_byte_descriptor(struct di_edid *edid,
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_CVT_TIMING_CODES:
 		if (!parse_cvt_timing_codes_descriptor(edid, data, desc)) {
-			free(desc);
+			destroy_display_descriptor(desc);
 			return false;
 		}
 		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_DUMMY:
 		break; /* Ignore */
 	default:
-		free(desc);
-		if (tag <= 0x0F) {
+		if (desc->tag <= 0x0F) {
 			/* Manufacturer-specific */
 		} else {
-			add_failure_until(edid, 4, "Unknown Type 0x%02hhx.", tag);
+			add_failure_until(edid, 4, "Unknown Type 0x%02hhx.", desc->tag);
 		}
+		destroy_display_descriptor(desc);
 		return true;
 	}
 
-	desc->tag = tag;
 	assert(edid->display_descriptors_len < EDID_BYTE_DESCRIPTOR_COUNT);
 	edid->display_descriptors[edid->display_descriptors_len++] = desc;
 	return true;
+}
+
+static const char *
+ext_tag_name(enum di_edid_ext_tag tag)
+{
+	switch (tag) {
+	case DI_EDID_EXT_CEA:
+		return "CTA-861 Extension Block";
+	case DI_EDID_EXT_VTB:
+		return "Video Timing Extension Block";
+	case DI_EDID_EXT_DI:
+		return "Display Information Extension Block";
+	case DI_EDID_EXT_LS:
+		return "Localized String Extension Block";
+	case DI_EDID_EXT_DPVL:
+		return "Digital Packet Video Link Extension";
+	case DI_EDID_EXT_BLOCK_MAP:
+		return "Block Map Extension Block";
+	case DI_EDID_EXT_VENDOR:
+		return "Manufacturer-Specific Extension Block";
+	case DI_EDID_EXT_DISPLAYID:
+		return "DisplayID Extension Block";
+	}
+	return "Unknown Extension Block";
 }
 
 static bool
 parse_ext(struct di_edid *edid, const uint8_t data[static EDID_BLOCK_SIZE])
 {
 	struct di_edid_ext *ext;
-	uint8_t tag;
 	struct di_logger logger;
 	char section_name[64];
-
-	if (!validate_block_checksum(data)) {
-		errno = EINVAL;
-		return false;
-	}
+	const uint8_t *ext_data;
+	size_t ext_size;
+	bool ok;
 
 	ext = calloc(1, sizeof(*ext));
 	if (!ext) {
 		return false;
 	}
+	ext->tag = data[0x00];
 
-	tag = data[0x00];
-	switch (tag) {
+	snprintf(section_name, sizeof(section_name), "Block %zu, %s",
+		 edid->exts_len + 1, ext_tag_name(ext->tag));
+	logger = (struct di_logger) {
+		.f = edid->logger->f,
+		.section = section_name,
+	};
+
+	switch (ext->tag) {
 	case DI_EDID_EXT_CEA:
-		snprintf(section_name, sizeof(section_name),
-			 "Block %zu, CTA-861 Extension Block",
-			 edid->exts_len + 1);
-		logger = (struct di_logger) {
-			.f = edid->logger->f,
-			.section = section_name,
-		};
-
 		if (!_di_edid_cta_parse(&ext->cta, data, EDID_BLOCK_SIZE, &logger)) {
 			free(ext);
 			return errno == EINVAL;
@@ -1165,16 +1190,25 @@ parse_ext(struct di_edid *edid, const uint8_t data[static EDID_BLOCK_SIZE])
 		/* Supported */
 		break;
 	case DI_EDID_EXT_DISPLAYID:
-		snprintf(section_name, sizeof(section_name),
-			 "Block %zu, DisplayID Extension Block",
-			 edid->exts_len + 1);
-		logger = (struct di_logger) {
-			.f = edid->logger->f,
-			.section = section_name,
-		};
+		ext_data = &data[1];
+		ext_size = EDID_BLOCK_SIZE - 2;
 
-		if (!_di_displayid_parse(&ext->displayid, &data[1],
-					 EDID_BLOCK_SIZE - 2, &logger)) {
+		ext->displayid_version = _di_displayid_parse_version(ext_data, ext_size);
+		switch (ext->displayid_version) {
+		case 1:
+			ok = _di_displayid_parse(&ext->displayid, ext_data,
+						 ext_size, &logger);
+			break;
+		case 2:
+			ok = _di_displayid2_parse(&ext->displayid2, ext_data,
+						  ext_size, &logger);
+			break;
+		default:
+			/* Unsupported */
+			free(ext);
+			return true;
+		}
+		if (!ok) {
 			free(ext);
 			return errno == ENOTSUP || errno == EINVAL;
 		}
@@ -1186,7 +1220,9 @@ parse_ext(struct di_edid *edid, const uint8_t data[static EDID_BLOCK_SIZE])
 		return true;
 	}
 
-	ext->tag = tag;
+	if (!validate_block_checksum(data))
+		_di_logger_add_failure(&logger, "Invalid extension checksum.");
+
 	assert(edid->exts_len < EDID_MAX_BLOCK_COUNT - 1);
 	edid->exts[edid->exts_len++] = ext;
 	return true;
@@ -1312,6 +1348,9 @@ destroy_display_descriptor(struct di_edid_display_descriptor *desc)
 			free(desc->color_points[i]);
 		}
 		break;
+	case DI_EDID_DISPLAY_DESCRIPTOR_ESTABLISHED_TIMINGS_III:
+		free(desc->established_timings_iii.dmt_codes);
+		break;
 	case DI_EDID_DISPLAY_DESCRIPTOR_CVT_TIMING_CODES:
 		for (i = 0; i < desc->cvt_timing_codes_len; i++) {
 			free(desc->cvt_timing_codes[i]);
@@ -1349,6 +1388,7 @@ _di_edid_destroy(struct di_edid *edid)
 			break;
 		case DI_EDID_EXT_DISPLAYID:
 			_di_displayid_finish(&ext->displayid);
+			_di_displayid2_finish(&ext->displayid2);
 			break;
 		default:
 			break; /* Nothing to do */
@@ -1455,29 +1495,6 @@ di_edid_standard_timing_get_vert_video(const struct di_edid_standard_timing *t)
 	abort(); /* unreachable */
 }
 
-const struct di_dmt_timing *
-di_edid_standard_timing_get_dmt(const struct di_edid_standard_timing *t)
-{
-	int32_t vert_video;
-	size_t i;
-	const struct di_dmt_timing *dmt;
-
-	vert_video = di_edid_standard_timing_get_vert_video(t);
-
-	for (i = 0; i < _di_dmt_timings_len; i++) {
-		dmt = &_di_dmt_timings[i];
-
-		if (dmt->horiz_video == t->horiz_video
-		    && dmt->vert_video == vert_video
-		    && dmt->refresh_rate_hz == (float)t->refresh_rate_hz
-		    && dmt->edid_std_id != 0) {
-			return dmt;
-		}
-	}
-
-	return 0;
-}
-
 const struct di_edid_standard_timing *const *
 di_edid_get_standard_timings(const struct di_edid *edid)
 {
@@ -1542,13 +1559,13 @@ di_edid_display_descriptor_get_color_points(const struct di_edid_display_descrip
 	return (const struct di_edid_color_point *const *) desc->color_points;
 }
 
-const struct di_dmt_timing *const *
+const struct di_edid_established_timings_iii *
 di_edid_display_descriptor_get_established_timings_iii(const struct di_edid_display_descriptor *desc)
 {
 	if (desc->tag != DI_EDID_DISPLAY_DESCRIPTOR_ESTABLISHED_TIMINGS_III) {
 		return NULL;
 	}
-	return desc->established_timings_iii;
+	return &desc->established_timings_iii;
 }
 
 const struct di_edid_color_management_data *
@@ -1593,8 +1610,17 @@ di_edid_ext_get_cta(const struct di_edid_ext *ext)
 const struct di_displayid *
 di_edid_ext_get_displayid(const struct di_edid_ext *ext)
 {
-	if (ext->tag != DI_EDID_EXT_DISPLAYID) {
+	if (ext->tag != DI_EDID_EXT_DISPLAYID || ext->displayid_version != 1) {
 		return NULL;
 	}
 	return &ext->displayid;
+}
+
+const struct di_displayid2 *
+di_edid_ext_get_displayid2(const struct di_edid_ext *ext)
+{
+	if (ext->tag != DI_EDID_EXT_DISPLAYID || ext->displayid_version != 2) {
+		return NULL;
+	}
+	return &ext->displayid2;
 }

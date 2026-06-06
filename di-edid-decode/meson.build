@@ -3,8 +3,11 @@ di_edid_decode = executable(
 	[
 		'cta.c',
 		'displayid.c',
+		'displayid2.c',
 		'edid.c',
 		'main.c',
+		'util.c',
+		'timing.c',
 	],
 	dependencies: [di_dep, math],
 	install: true,

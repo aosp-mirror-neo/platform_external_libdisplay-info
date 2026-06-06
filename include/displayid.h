@@ -78,6 +78,9 @@ struct di_displayid_data_block {
 	struct di_displayid_type_iii_timing *type_iii_timings[DISPLAYID_MAX_TYPE_III_TIMINGS + 1];
 	size_t type_iii_timings_len;
 
+	/* Used for TYPE_IV_TIMING */
+	struct di_displayid_type_iv_timing type_iv_timing;
+
 	/* Used for DISPLAY_PARAMS */
 	struct di_displayid_display_params_priv display_params;
 
@@ -98,5 +101,8 @@ _di_displayid_parse_type_1_7_timing(struct di_displayid_type_i_ii_vii_timing *ti
 				    const char *prefix,
 				    const uint8_t *data,
 				    bool is_type7);
+
+int
+_di_displayid_parse_version(const uint8_t *data, size_t size);
 
 #endif
