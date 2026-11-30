@@ -145,6 +145,8 @@ print_displayid_type_i_ii_vii_timing(const struct di_displayid_type_i_ii_vii_tim
 	else
 		printf("%d:%d", horiz_ratio, vert_ratio);
 	printf(", %s", displayid_type_i_ii_vii_timing_stereo_3d_name(t->stereo_3d));
+	if (t->ycbcr420)
+		printf(", YCbCr 4:2:0");
 	if (t->preferred)
 		printf(", preferred");
 	printf(")\n");

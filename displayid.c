@@ -152,7 +152,7 @@ _di_displayid_parse_type_1_7_timing(struct di_displayid_type_i_ii_vii_timing *t,
 				    struct di_logger *logger,
 				    const char *prefix,
 				    const uint8_t *data,
-				    bool is_type7)
+				    bool is_type7, uint8_t revision)
 {
 	int raw_pixel_clock;
 	uint8_t stereo_3d, aspect_ratio;
@@ -163,7 +163,11 @@ _di_displayid_parse_type_1_7_timing(struct di_displayid_type_i_ii_vii_timing *t,
 	else
 		t->pixel_clock_mhz = (double)(1 + raw_pixel_clock) * 0.01;
 
-	t->preferred = has_bit(data[3], 7);
+	if (is_type7 && revision >= 2) {
+		t->ycbcr420 = has_bit(data[3], 7);
+	} else {
+		t->preferred = has_bit(data[3], 7);
+	}
 	t->interlaced = has_bit(data[3], 4);
 
 	stereo_3d = get_bit_range(data[3], 6, 5);
@@ -205,11 +209,11 @@ parse_type_i_timing(struct di_displayid *displayid,
 		    struct di_displayid_data_block *data_block,
 		    const uint8_t data[static DISPLAYID_TYPE_I_TIMING_SIZE])
 {
-	struct di_displayid_type_i_ii_vii_timing timing, *t;
+	struct di_displayid_type_i_ii_vii_timing timing = {0}, *t;
 
 	_di_displayid_parse_type_1_7_timing(&timing, displayid->logger,
 					    "Video Timing Modes Type 1 - Detailed Timings Data Block",
-					    data, false);
+					    data, false, 0);
 
 	t = calloc(1, sizeof(*t));
 	if (t == NULL) {

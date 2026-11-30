@@ -202,6 +202,8 @@ enum di_displayid_type_i_ii_vii_timing_sync_polarity {
 struct di_displayid_type_i_ii_vii_timing {
 	double pixel_clock_mhz; /* mega-hertz */
 	bool preferred;
+	/* YCbCr 4:2:0 support, Type VII block revision 2 and later */
+	bool ycbcr420;
 	enum di_displayid_type_i_ii_vii_timing_stereo_3d stereo_3d;
 	bool interlaced;
 	enum di_displayid_timing_aspect_ratio aspect_ratio;

@@ -100,7 +100,7 @@ _di_displayid_parse_type_1_7_timing(struct di_displayid_type_i_ii_vii_timing *ti
 				    struct di_logger *logger,
 				    const char *prefix,
 				    const uint8_t *data,
-				    bool is_type7);
+				    bool is_type7, uint8_t revision);
 
 int
 _di_displayid_parse_version(const uint8_t *data, size_t size);

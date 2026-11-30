@@ -1974,7 +1974,7 @@ parse_did_type_vii_timing(struct di_cta *cta,
 
 	_di_displayid_parse_type_1_7_timing(&t->timing, cta->logger,
 					    "DisplayID Type VII Video Timing Data Block",
-					    data, true);
+					    data, true, revision);
 
 	t->base.timing = &t->timing;
 	return 0;
