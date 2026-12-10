@@ -616,6 +616,7 @@ parse_data_block(struct di_displayid *displayid, const uint8_t *data,
 		add_failure(displayid,
 			    "The length of this DisplayID data block (%d) exceeds the number of bytes remaining (%zu)",
 			    data_block_size, size);
+		data_block_size = size;
 		goto skip;
 	}
 
@@ -725,7 +726,7 @@ bool
 _di_displayid_parse(struct di_displayid *displayid, const uint8_t *data,
 		    size_t size, struct di_logger *logger)
 {
-	size_t section_size, i, max_data_block_size;
+	size_t section_size, remaining;
 	ssize_t data_block_size;
 	uint8_t product_type;
 
@@ -770,24 +771,22 @@ _di_displayid_parse(struct di_displayid *displayid, const uint8_t *data,
 		return false;
 	}
 
-	i = DISPLAYID_MIN_SIZE - 1;
-	max_data_block_size = 0;
-	while (i < section_size - 1) {
-		max_data_block_size = section_size - 1 - i;
-		if (is_data_block_end(&data[i], max_data_block_size))
-			break;
-		data_block_size = parse_data_block(displayid, &data[i],
-						   max_data_block_size);
+	/* Exclude the section header and trailing checksum. */
+	data += DISPLAYID_MIN_SIZE - 1;
+	remaining = section_size - DISPLAYID_MIN_SIZE;
+	while (!is_data_block_end(data, remaining)) {
+		data_block_size = parse_data_block(displayid, data, remaining);
 		if (data_block_size < 0)
 			return false;
 		assert(data_block_size > 0);
-		i += (size_t) data_block_size;
+		data += (size_t) data_block_size;
+		remaining -= (size_t) data_block_size;
 	}
-	if (!is_all_zeroes(&data[i], max_data_block_size)) {
-		if (max_data_block_size < DISPLAYID_DATA_BLOCK_HEADER_SIZE)
+	if (!is_all_zeroes(data, remaining)) {
+		if (remaining < DISPLAYID_DATA_BLOCK_HEADER_SIZE)
 			add_failure(displayid,
 				    "Not enough bytes remain (%zu) for a DisplayID data block and the DisplayID filler is non-0.",
-				    max_data_block_size);
+				    remaining);
 		else
 			add_failure(displayid, "Padding: Contains non-zero bytes.");
 	}
